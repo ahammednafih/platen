@@ -5,7 +5,7 @@
   import { api, type Device, type DeviceStatus } from "./api";
   import DeviceDetails from "./DeviceDetails.svelte";
 
-  let { connected = $bindable(false) }: { connected?: boolean } = $props();
+  let { connected = $bindable(false), deviceKey = $bindable("") }: { connected?: boolean; deviceKey?: string } = $props();
 
   let device = $state<Device | null>(null);
   let status = $state<DeviceStatus | null>(null);
@@ -16,35 +16,55 @@
   let details = $state(false);
   let buttonError = $state("");
 
+  let retryHost = "";
+  let retryAt = 0;
+  let polling = false;
+
   async function connect(h?: string) {
+    if (busy) return;
+    retryHost = h ?? "";
     busy = true;
     error = "";
     try {
       buttonError = "";
       device = await api.connect(h || undefined);
+      deviceKey = device.host;
       connected = true;
       editing = false;
       await refresh();
     } catch (e) {
       error = String(e);
       connected = false;
+      device = null;
+      retryAt = Date.now() + 15000;
     } finally {
       busy = false;
     }
   }
 
   async function refresh() {
-    if (!device) return;
+    if (!device || polling) return;
+    const current = device;
+    polling = true;
     try {
-      status = await api.status();
+      const next = await api.status();
+      if (device !== current) return;
+      status = next;
+      connected = next.scanner !== "Offline" || !!next.printer;
     } catch {
-      status = null;
+      if (device === current) { status = null; connected = false; }
+    } finally {
+      polling = false;
     }
   }
 
   onMount(() => {
     connect();
-    const t = setInterval(refresh, 5000);
+    const t = setInterval(() => {
+      if (busy || editing) return;
+      if (device) refresh();
+      else if (Date.now() >= retryAt && !host) connect(retryHost);
+    }, 5000);
     const un = listen<string>("button-error", (e) => (buttonError = e.payload));
     return () => { clearInterval(t); un.then((f) => f()); };
   });
