@@ -1,9 +1,9 @@
 <script lang="ts">
   import Seg from "./Seg.svelte";
   import { onMount } from "svelte";
-  import { api, DEFAULT_SIZES, type Caps, type ColorMode, type Fill, type Preset, type Settings } from "./api";
+  import { api, DEFAULT_SIZES, type Caps, type ColorMode, type Fill, type Preset, type Settings, type Workflow } from "./api";
 
-  let { connected }: { connected: boolean } = $props();
+  let { connected, workflow = $bindable() }: { connected: boolean; workflow: Workflow } = $props();
 
   let s = $state<Settings>({ dpi: 300, mode: "Color", fill: "White", size: "A4" });
   // Shown until the device reports its own list.
@@ -18,7 +18,7 @@
   });
 
   const same = (a: Settings, b: Settings) => a.dpi === b.dpi && a.mode === b.mode && a.fill === b.fill && a.size === b.size;
-  const active = $derived(presets.find((p) => same(p.settings, s))?.name);
+  const active = $derived(presets.find((p) => same(p.settings, s) && p.workflow?.clean === workflow.clean && p.workflow?.output === workflow.output)?.name);
 
   // Values the device doesn't offer fall back to the closest it does.
   function fit(v: Settings): Settings {
@@ -31,6 +31,7 @@
   }
 
   function apply(p: Preset) {
+    workflow = { ...p.workflow };
     s = fit(p.settings);
     api.setSettings($state.snapshot(s));
   }
@@ -38,7 +39,7 @@
   async function savePreset(e: SubmitEvent) {
     e.preventDefault();
     try {
-      presets = await api.savePreset(naming ?? "");
+      presets = await api.savePreset(naming ?? "", $state.snapshot(workflow));
       naming = null;
       presetError = "";
     } catch (err) {
@@ -97,7 +98,7 @@
       {/each}
       {#if naming === null}
         <button class="chip add ghost" onclick={() => (naming = active && !presets.find((p) => p.name === active)?.builtin ? active : "")}
-          title="Save the current settings as a preset">+ Save</button>
+          title="Save these settings and workflow as a preset">+ Save</button>
       {/if}
     </div>
     {#if naming !== null}
@@ -110,14 +111,32 @@
     {#if presetError}<span role="alert" class="error small">{presetError}</span>{/if}
   </div>
   <div class="field">
+    <label class="label" for="workflow">Scan workflow</label>
+    <select id="workflow" bind:value={workflow.output}>
+      <option value="Edit">Add to draft</option>
+      <option value="Print">Open page in Print</option>
+      <option value="Pdf500">PDF under 500 KB</option>
+      <option value="Receipt">Long receipt</option>
+      <option value="IdCard">ID card copy</option>
+    </select>
+    {#if workflow.output !== "IdCard"}
+      <label class="check"><input type="checkbox" bind:checked={workflow.clean} /> Auto clean new scans</label>
+    {/if}
+  </div>
+  {#if workflow.output === "IdCard"}
+    <p class="muted small">Scan both sides in colour at 300 dpi. Review the A4 sheet before printing.</p>
+  {:else}
+  {#if workflow.output !== "Receipt"}
+  <div class="field">
     <label class="label" for="scan-size">Original size</label>
     <select id="scan-size" value={s.size} onchange={(e) => set("size", e.currentTarget.value as Settings["size"])}>
       {#each caps.sizes as z (z.id)}
         <option value={z.id}>{z.name}, {Math.round(z.w_mm)} × {Math.round(z.h_mm)} mm</option>
       {/each}
     </select>
-    <span class="faint small">Longer than the glass? Use Long page.</span>
+    <span class="faint small">Longer than the glass? Use More → Long page.</span>
   </div>
+  {/if}
   <div class="field">
     <span class="label" id="scan-dpi">Resolution <span class="faint">{hint(s.dpi)}</span></span>
     <Seg aria-labelledby="scan-dpi" value={s.dpi} onchange={(v) => set("dpi", v)} options={caps.resolutions.map((d) => ({ value: d, label: `${d}`, title: `${d} dpi` }))} />
@@ -130,13 +149,14 @@
     <span class="label" id="scan-fill" title="Paint torn or cut-away edges where the dark lid shows through">Fill torn edges</span>
     <Seg aria-labelledby="scan-fill" value={s.fill} onchange={(v) => set("fill", v)} options={fills.map(([value, label]) => ({ value, label }))} />
   </div>
+  {/if}
 </section>
 
 <style>
-  .settings { display: grid; gap: 14px; }
+  .settings { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 14px; }
   /* Same height and rule as the screen's topbar beside it, so the two lines meet. */
   .head { font-size: 0.8125rem; min-height: 44px; display: flex; align-items: center; margin: 0 -16px 2px; padding: 0 16px; border-bottom: 1px solid var(--line); font-weight: 600; }
-  .field { display: grid; gap: 6px; }
+  .field { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 6px; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; }
   .chip { display: inline-flex; align-items: center; min-height: 24px; font-size: 0.75rem; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--raised); overflow: hidden; }
   .chip.add { padding: 0 8px; border-color: transparent; background: none; }

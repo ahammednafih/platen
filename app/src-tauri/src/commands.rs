@@ -251,9 +251,9 @@ pub fn presets() -> Vec<Preset> {
 }
 
 #[tauri::command]
-pub fn save_preset(st: State<'_, AppState>, name: String) -> Res<Vec<Preset>> {
+pub fn save_preset(st: State<'_, AppState>, name: String, workflow: Option<presets::Workflow>) -> Res<Vec<Preset>> {
     let s = *st.settings.lock().unwrap();
-    presets::save(&name, s).map_err(err)
+    presets::save_workflow(&name, s, workflow.unwrap_or_default()).map_err(err)
 }
 
 #[tauri::command]
@@ -429,8 +429,8 @@ pub fn get_export_opts() -> ExportOpts {
 }
 
 #[tauri::command]
-pub async fn export(st: State<'_, AppState>, opts: ExportOpts, pages: Option<String>) -> Res<Exported> {
-    opts.save();
+pub async fn export(st: State<'_, AppState>, opts: ExportOpts, pages: Option<String>, remember: Option<bool>) -> Res<Exported> {
+    if remember.unwrap_or(true) { opts.save(); }
     let mut s = {
         let g = st.session.lock().unwrap();
         let s = g.as_ref().ok_or("No session open")?;

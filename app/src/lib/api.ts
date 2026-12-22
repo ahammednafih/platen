@@ -12,7 +12,8 @@ export interface DetailRow { label: string; value: string; sub: boolean }
 export interface DetailGroup { title: string; rows: DetailRow[] }
 export interface Size { id: SizeId; name: string; w_mm: number; h_mm: number }
 export interface Settings { dpi: number; mode: ColorMode; fill: Fill; size: SizeId }
-export interface Preset { name: string; settings: Settings; builtin: boolean }
+export interface Workflow { output: "Edit" | "Print" | "Pdf500" | "Receipt" | "IdCard"; clean: boolean }
+export interface Preset { workflow: Workflow; name: string; settings: Settings; builtin: boolean }
 export interface Caps { resolutions: number[]; modes: ColorMode[]; sizes: Size[] }
 export interface Page { file: string; kind: Kind; dpi: number; w: number; h: number; secs: number; color?: string | null }
 export interface SessionView { name: string; dir: string; pages: Page[]; can_undo?: boolean; can_redo?: boolean }
@@ -81,7 +82,7 @@ export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
   setSettings: (settings: Settings) => invoke<void>("set_settings", { settings }),
   presets: () => invoke<Preset[]>("presets"),
-  savePreset: (name: string) => invoke<Preset[]>("save_preset", { name }),
+  savePreset: (name: string, workflow: Workflow) => invoke<Preset[]>("save_preset", { name, workflow }),
   deletePreset: (name: string) => invoke<Preset[]>("delete_preset", { name }),
   scanA4: (slot: Slot = {}) => invoke<PageResult>("scan_a4", slot),
   editFiles: (paths: string[]) => invoke<SessionView>("edit_files", { paths }),
@@ -101,7 +102,7 @@ export const api = {
   redo: () => invoke<SessionView>("redo"),
   movePage: (from: number, to: number) => invoke<SessionView>("move_page", { from, to }),
   getExportOpts: () => invoke<ExportOpts>("get_export_opts"),
-  export: (opts: ExportOpts, pages = "") => invoke<Exported>("export", { opts, pages }),
+  export: (opts: ExportOpts, pages = "", remember = true) => invoke<Exported>("export", { opts, pages, remember }),
   library: () => invoke<Saved[]>("library"),
   deleteDraft: (name: string) => invoke<Draft[]>("delete_draft", { name }),
   filePages: (path: string) => invoke<number>("file_pages", { path }),
