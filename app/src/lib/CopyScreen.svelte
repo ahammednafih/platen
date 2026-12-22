@@ -5,7 +5,7 @@
   import { Radio, RadioGroup } from "@ui-sdk/svelte/radio";
   import { api, covered, DEFAULT_SIZES, fileImg, paperName, paperTypeName, type PrintCaps, type PrintJob, type Quality, type Scale, type Size, type SizeId, type TopHalf } from "./api";
 
-  let { connected }: { connected: boolean } = $props();
+  let { connected, working = $bindable(false) }: { working?: boolean; connected: boolean } = $props();
 
   type Kind = "copy" | "twoInOne" | "idCard" | "long";
   type Step = { prompt: string; hint: string; button: string };
@@ -56,6 +56,7 @@
   let scans = $state<string[]>([]);
   let top = $state<TopHalf | null>(null);
   let busy = $state("");
+  $effect(() => { working = !!busy; });
   let log = $state<{ ok: boolean; text: string } | null>(null);
 
   const k = $derived(kinds.find((x) => x.id === kind)!);
@@ -123,17 +124,20 @@
 
   let stopping = $state(false);
   async function stop() {
+    const scanning = busy === "Scanning";
     stopping = true;
     busy = "Stopping";
-    await api.stopJob().catch(() => {});
+    await api.stopJob(scanning).catch(() => {});
   }
-  const failed = (e: unknown) => (String(e) === "stopped" ? { ok: true, text: "Stopped. Nothing else will print." } : { ok: false, text: String(e) });
+  const failed = (e: unknown) => (String(e) === "stopped" ? { ok: true, text: "Stopped sending. Check the printer for sheets already accepted." } : { ok: false, text: String(e) });
 
   async function go() {
+    if (busy) return;
     log = null;
     busy = "Scanning";
     try {
       const path = await scanStep();
+      if (stopping) throw "stopped";
       if (path) scans = [...scans, path];
       if (step < k.steps.length - 1) {
         step++;
@@ -148,6 +152,7 @@
         busy = "Adjusting";
         files = await api.copyTone(files, density, background);
       }
+      if (stopping) throw "stopped";
       busy = "Printing";
       const job: PrintJob = {
         files, ranges: "", subset: "All", reverse: false, nup: kind === "twoInOne" ? 2 : 1, scale, collate: true,

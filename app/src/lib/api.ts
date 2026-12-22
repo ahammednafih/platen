@@ -107,11 +107,12 @@ export const api = {
   discardShrunk: (draft: string) => invoke<void>("discard_shrunk", { draft }),
   stageFile: async (f: File) =>
     invoke<string>("stage_file", new Uint8Array(await f.arrayBuffer()), { headers: { name: encodeURIComponent(f.name) } }),
+  printDefaults: () => invoke<(PrintOpts & { clean: boolean }) | null>("print_defaults"),
   printCaps: () => invoke<PrintCaps>("print_caps"),
   printPlan: (job: PrintJob) => invoke<Plan>("print_plan", { job }),
   printPreview: async (job: PrintJob, slot: number, dpi?: number) =>
     URL.createObjectURL(new Blob([bytes(await invoke<ArrayBuffer | number[]>("print_preview", { job, slot, dpi }))], { type: "image/jpeg" })),
-  print: (job: PrintJob) => invoke<number>("print", { job }),
+  print: (job: PrintJob, skip = 0) => invoke<number>("print", { job, skip }),
   copyReset: () => invoke<void>("copy_reset"),
   copyScan: (area: Area, color: boolean) => invoke<string>("copy_scan", { area, color }),
   copyLongTop: (color: boolean) => invoke<TopHalf>("copy_long_top", { color }),
@@ -127,7 +128,7 @@ export const api = {
   buttonDisable: () => invoke<void>("button_disable"),
   scanButton: (at?: number) => invoke<PageResult>("scan_button", { at }),
   pageText: (file: string) => invoke<PageText>("page_text", { file }),
-  stopJob: () => invoke<number>("stop_job"),
+  stopJob: (scanning = false) => invoke<void>("stop_job", { scanning }),
   copyTone: (files: string[], density: number, background: number) => invoke<string[]>("copy_tone", { files, density, background }),
 };
 

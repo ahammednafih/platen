@@ -6,8 +6,12 @@
   import { api, covered, paperName, paperTypeName, type Plan, type PrintCaps, type PrintJob, type Quality, type Scale, type Subset } from "./api";
   import SheetViewer from "./SheetViewer.svelte";
 
-  let { connected, incoming = null, onreceived = () => {} }: {
+  let { connected, active, actual, deviceKey, locked = $bindable(false), incoming = null, onreceived = () => {} }: {
     connected: boolean;
+    active: boolean;
+    actual: boolean;
+    deviceKey: string;
+    locked?: boolean;
     /// Files handed over from elsewhere (Saved scans → Print), taken once.
     incoming?: string[] | null;
     onreceived?: () => void;
@@ -47,10 +51,19 @@
   let sheetPreviews = $state<string[]>([]);
   let busy = $state("");
   let flip = $state(false);
+  let planning = $state(false);
+  let sheetFile = $state("");
+  let recovery = $state<{ job: PrintJob; count: number; accepted: number; label: string } | null>(null);
+  let resumeAt = $state(1);
+  let accepted = 0;
+  let target = $state("");
+  const frozen = $derived(!!busy || flip || !!recovery);
+  $effect(() => { locked = frozen; });
+  const fixedSheet = $derived(!!sheetFile && files.includes(sheetFile));
   let viewing = $state<{ of: "Pages" | "Sheets"; index: number } | null>(null);
   let log = $state<{ ok: boolean; text: string } | null>(null);
 
-  const scale = $derived<Scale>(scaleMode === "Percent" ? { Percent: pct } : scaleMode);
+  const scale = $derived<Scale>(nup > 1 ? "Fit" : scaleMode === "Percent" ? { Percent: pct } : scaleMode);
   const papers = $derived((caps?.media ?? ["iso_a4_210x297mm", "na_letter_8.5x11in"]).filter((m) => !m.startsWith("custom_")));
   const qualities = $derived<Quality[]>(caps?.qualities.length ? caps.qualities : ["Draft", "Normal", "High"]);
 
@@ -63,14 +76,27 @@
   }
 
   $effect(() => {
-    if (!connected) return;
-    api.printCaps().then((c) => {
+    if (!connected || !active || frozen) return;
+    const key = deviceKey;
+    let stale = false;
+    Promise.all([api.printCaps(), api.printDefaults()]).then(([c, defaults]) => {
+      if (stale) return;
+      if (key !== lastDevice && defaults) {
+        if (!fixedSheet) media = defaults.media;
+        mediaType = defaults.media_type ?? null;
+        tone = defaults.color ? "Colour" : defaults.clean ? "B&W" : "Gray";
+        quality = defaults.quality;
+      }
+      lastDevice = key;
       caps = c;
       if (!c.media.includes(media)) media = c.media_default;
       if (mediaType && !c.media_types.includes(mediaType)) mediaType = null;
       if (!c.color && tone === "Colour") tone = "Gray";
+      if (c.qualities.length && !c.qualities.includes(quality)) quality = c.qualities[0];
     }).catch(() => {});
+    return () => { stale = true; };
   });
+  let lastDevice = $state("");
 
   const none = $derived(sel.length > 0 && !sel.some(Boolean));
 
@@ -78,7 +104,10 @@
   $effect(() => {
     const j = job();
     const sheets = view === "Sheets";
+    if (frozen) return;
+    planning = true;
     if (!j.files.length || none) {
+      planning = false;
       plan = null;
       return;
     }
@@ -88,11 +117,12 @@
         const p = await api.printPlan(j);
         if (stale) return;
         plan = p;
+        planning = false;
         planError = "";
         if (!sheets) return;
         await fill(j, p.order.length, sheetPreviews, (l) => (sheetPreviews = l), () => stale);
       } catch (e) {
-        if (!stale) { plan = null; planError = String(e); }
+        if (!stale) { planning = false; plan = null; planError = String(e); }
       }
     }, 250);
     return () => { stale = true; clearTimeout(t); };
@@ -126,7 +156,9 @@
     const j = pagesJob();
     if (!j.files.length) {
       sel = [];
+      previews.concat(sheetPreviews).forEach(url => { if (url) URL.revokeObjectURL(url); });
       previews = [];
+      sheetPreviews = [];
       return;
     }
     let stale = false;
@@ -200,7 +232,21 @@
 
   $effect(() => {
     if (!incoming) return;
-    add(incoming);
+    if (frozen) return;
+    files = [...incoming];
+    sheetFile = actual ? incoming[0] : "";
+    sel = [];
+    ranges = "";
+    plan = null;
+    anchor = 0;
+    log = null;
+    planError = "";
+    nup = 1;
+    reverse = twoSided = borderless = false;
+    copies = 1;
+    scaleMode = actual ? "Actual" : "Fit";
+    if (actual) media = caps?.media.find(m => m === "iso_a4_210x297mm") ?? caps?.media_default ?? "iso_a4_210x297mm";
+    view = actual ? "Sheets" : "Pages";
     onreceived();
   });
 
@@ -220,7 +266,7 @@
   const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
 
   function dragover(e: DragEvent) {
-    if (!hasFiles(e) || busy) return;
+    if (!hasFiles(e) || frozen) return;
     e.preventDefault();
     dragging = true;
   }
@@ -230,7 +276,7 @@
   }
 
   async function drop(e: DragEvent) {
-    if (!hasFiles(e)) return;
+    if (!hasFiles(e) || frozen) return;
     e.preventDefault();
     dragging = false;
     const all = [...(e.dataTransfer?.files ?? [])];
@@ -263,17 +309,23 @@
     busy = "Stopping";
     await api.stopJob().catch(() => {});
   }
-  const failed = (e: unknown) => (String(e) === "stopped" ? { ok: true, text: "Stopped. Nothing else will print." } : { ok: false, text: String(e) });
+  const failed = (e: unknown) => (String(e) === "stopped" ? { ok: true, text: "Stopped sending. The printer may have started some sheets." } : { ok: false, text: String(e) });
 
-  async function send(j: PrintJob, label: string) {
+  async function send(j: PrintJob, label: string, skip = 0) {
+    accepted = skip;
+    target = deviceKey;
+    recovery = null;
     busy = label;
     log = null;
     try {
-      const n = await api.print(j);
-      log = { ok: true, text: `Sent ${n} ${n === 1 ? "job" : "jobs"} to the printer.` };
+      const n = await api.print(j, skip);
+      log = { ok: true, text: `Printer accepted ${n} ${n === 1 ? "job" : "jobs"}.` };
       return true;
     } catch (e) {
       log = failed(e);
+      const count = (j.subset === "All" ? plan!.sheets : Math.ceil(plan!.sheets / 2)) * j.opts.copies;
+      recovery = { job: j, count, accepted, label };
+      resumeAt = Math.min(count, accepted + 1);
       return false;
     } finally {
       busy = "";
@@ -281,8 +333,15 @@
     }
   }
 
+  async function resume() {
+    if (!recovery) return;
+    const { job, label } = recovery;
+    if (await send($state.snapshot(job), label, resumeAt - 1) && job.subset === "Odd") flip = true;
+  }
+
   async function print() {
-    if (!twoSided) return send(job(), "Printing");
+    if (!printableNow) return;
+    if (!duplex) return send(job(), "Printing");
     if (await send(job({ subset: "Odd" }), "Printing fronts")) flip = true;
   }
 
@@ -292,7 +351,7 @@
   }
 
   function onkey(e: KeyboardEvent) {
-    if (busy || covered()) return;
+    if (!active || frozen || covered()) return;
     if (!e.metaKey) {
       if (e.key !== " " || e.target instanceof HTMLInputElement || (e.target as Element).closest?.('[role="radiogroup"]') || !files.length) return;
       if (view === "Pages" && sel.length) viewing = { of: "Pages", index: Math.min(anchor, sel.length - 1) };
@@ -308,6 +367,7 @@
 
   onMount(() => {
     const un = listen<{ done: number; total: number }>("print-progress", (e) => {
+      if (busy) accepted = e.payload.done;
       if (busy && !stopping) busy = busy.replace(/ \d+\/\d+$/, "") + ` ${e.payload.done}/${e.payload.total}`;
     });
     return () => {
@@ -318,13 +378,21 @@
   });
 
   const name = (p: string) => p.split("/").pop();
-  const sheetsOut = $derived(plan ? (twoSided ? plan.sheets + (plan.sheets % 2) : plan.order.length) * Math.max(1, copies) : 0);
+  const duplex = $derived(twoSided && !!plan && plan.sheets > 1);
+  const sheetsOut = $derived(plan ? (duplex ? Math.ceil(plan.sheets / 2) : plan.sheets) * Math.max(1, copies) : 0);
+  const sheetCaption = (i: number) => {
+    const side = plan?.order[i] ?? i;
+    return duplex ? `Sheet ${Math.floor(side / 2) + 1} · ${side % 2 ? "Back" : "Front"}` : `Sheet ${i + 1}`;
+  };
+  const showSheets = () => { if (files.length) view = "Sheets"; };
   const paperSize = $derived.by(() => {
     const m = media.match(/_([\d.]+)x([\d.]+)(mm|in)$/);
     const k = m?.[3] === "in" ? 25.4 : 1;
     return m ? { w: +m[1] * k, h: +m[2] * k } : { w: 210, h: 297 };
   });
   const paperRatio = $derived(`${paperSize.w} / ${paperSize.h}`);
+  const wrongPaper = $derived(fixedSheet && scaleMode === "Actual" && nup === 1 && (paperSize.w < 209.9 || paperSize.h < 296.9));
+  const printableNow = $derived(connected && !frozen && !planning && !!plan && !none && !wrongPaper && Number.isInteger(copies) && copies > 0 && copies <= (caps?.max_copies ?? 99));
   // Where the printer stops printing (`PRINTER_MARGIN_MM` in core), outlined so its blank edge
   // doesn't read as part of the document.
   const MARGIN_MM = 3;
@@ -344,16 +412,21 @@
       </span>
     {/if}
     <span class="grow"></span>
-    <button onclick={pick} disabled={!!busy}>Add files…</button>
-    <button class="primary" onclick={print} disabled={!connected || !!busy || !plan || none || flip}>
-      {twoSided ? "Print fronts" : "Print"}
+    <button onclick={pick} disabled={frozen}>Add files…</button>
+    <button class="primary" onclick={print} disabled={!printableNow}>
+      {duplex ? "Print fronts" : "Print"}
     </button>
   </header>
 
   <div class="screen-body">
     <div class="screen-main">
+      {#if wrongPaper}
+        <p class="small warn" role="alert">This sheet needs A4 or larger at 100%. Choose larger paper or select Fit to reduce it.</p>
+      {:else if files.length && (scale !== "Fit" || (borderless && caps?.borderless))}
+        <p class="small warn">{borderless && caps?.borderless ? "Borderless printing enlarges the page and trims its edges." : "At this scale, content outside the dashed margin may be cut off."}</p>
+      {/if}
       {#if files.length}
-        <ul class="files">
+        <ul class="files" inert={frozen}>
           {#each files as f, i (f)}
             <li>
               <span class="fname" title={f}>{name(f)}</span>
@@ -371,11 +444,20 @@
           {#if busy}
             <span class="spinner"></span>{busy}…
             <button class="ghost small stop" onclick={stop} disabled={stopping}>Stop</button>
+          {:else if recovery}
+            <div class="flip">
+              <p>{log?.text} {recovery.label} · {recovery.accepted} of {recovery.count} sheets accepted so far. Check the output before resuming. Count from the start of this pass, including all copies.</p>
+              <div class="flip-actions">
+                <label>Resume at sheet <input type="number" min="1" max={recovery.count} bind:value={resumeAt} /></label>
+                <button class="primary" disabled={!connected || target !== deviceKey || !Number.isInteger(resumeAt) || resumeAt < 1 || resumeAt > recovery.count} onclick={resume}>Resume</button>
+                <button class="ghost" onclick={() => { recovery = null; log = null; }}>Cancel</button>
+              </div>
+            </div>
           {:else if flip}
             <div class="flip">
-              <p><strong>Fronts are printed.</strong> Put the printed stack back in the paper tray, blank side up as the printer feeds it, top edge first.</p>
+              <p><strong>Fronts accepted.</strong> Wait for all sheets to finish. Put the printed stack back in the paper tray, blank side up as the printer feeds it, top edge first.</p>
               <div class="flip-actions">
-                <button class="primary" onclick={backs}>Print backs</button>
+                <button class="primary" disabled={!connected || target !== deviceKey} onclick={backs}>Print backs</button>
                 <button class="ghost" onclick={() => (flip = false)}>Cancel</button>
               </div>
             </div>
@@ -405,10 +487,10 @@
             {#each plan.order.slice(0, PREVIEWS) as s, i (i)}
               <li>
                 <button class="paper sheet" style="aspect-ratio: {paperRatio}" title="View larger" onclick={() => (viewing = { of: "Sheets", index: i })}>
-                  {#if sheetPreviews[i]}<img src={sheetPreviews[i]} alt="Sheet {i + 1}" />{/if}
+                  {#if sheetPreviews[i]}<img src={sheetPreviews[i]} alt={sheetCaption(i)} />{/if}
                   {#if edge && sheetPreviews[i]}<span class="edge" style={edge} aria-hidden="true"></span>{/if}
                 </button>
-                <span class="faint small">{s === null ? "Blank back" : `Sheet ${s + 1}`}</span>
+                <span class="faint small">{s === null ? "Blank back" : sheetCaption(i)}</span>
               </li>
             {/each}
           </ol>
@@ -420,7 +502,7 @@
         <ol class="sheets">
           {#each sel.slice(0, PREVIEWS) as on, i (i)}
             <li>
-              <button class="paper sheet" class:off={!on} style="aspect-ratio: {paperRatio}" aria-pressed={on}
+              <button class="paper sheet" disabled={frozen} class:off={!on} style="aspect-ratio: {paperRatio}" aria-pressed={on}
                 title={on ? "Click to leave out, shift-click for a run, double-click to view" : "Click to print, shift-click for a run, double-click to view"}
                 onclick={(e) => toggle(i, e)} ondblclick={() => (viewing = { of: "Pages", index: i })}>
                 {#if previews[i]}<img src={previews[i]} alt="Page {i + 1}" />{/if}
@@ -440,7 +522,7 @@
       {/if}
     </div>
 
-    <aside class="pane">
+    <aside class="pane" inert={frozen}>
       <section>
         <h2 class="group-title">Pages</h2>
         <div class="props">
@@ -448,32 +530,36 @@
           <input id="print-range" type="text" spellcheck="false" placeholder="All, or e.g. 1-3, 7" bind:value={ranges}
             oninput={() => { const s = fromRanges(ranges, sel.length); if (s) sel = s; }} />
           <label class="label" for="print-nup">Per sheet</label>
-          <select id="print-nup" bind:value={nup}>
+          <select id="print-nup" bind:value={nup} onchange={showSheets}>
             {#each [1, 2, 4, 6, 9, 16] as n (n)}<option value={n}>{n === 1 ? "1 page" : `${n} pages`}</option>{/each}
           </select>
           <span class="label" id="print-scale">Scale</span>
-          <Seg aria-labelledby="print-scale" value={scaleMode} onchange={(v) => (scaleMode = v)}
-            options={[
-              { value: "Fit" as const, label: "Fit" },
-              { value: "Actual" as const, label: "100%", disabled: nup > 1 },
-              { value: "Percent" as const, label: "Custom", disabled: nup > 1 },
-            ]} />
+          {#if nup > 1}
+            <span class="small">Fit each page</span>
+          {:else}
+            <Seg aria-labelledby="print-scale" value={scaleMode} onchange={(v) => { scaleMode = v; showSheets(); }}
+              options={[
+                { value: "Fit" as const, label: "Fit" },
+                { value: "Actual" as const, label: "100%" },
+                { value: "Percent" as const, label: "Custom" },
+              ]} />
+          {/if}
           {#if scaleMode === "Percent" && nup === 1}
             <label class="label" for="print-pct">Percent</label>
-            <input id="print-pct" type="number" min="10" max="400" step="5" bind:value={pct} />
+            <input id="print-pct" type="number" min="10" max="400" step="5" bind:value={pct} oninput={showSheets} />
           {/if}
           <span class="label" id="print-pick">Pick</span>
           <Seg aria-labelledby="print-pick" value={preset} onchange={pickPreset} options={(["All", "Odd", "Even"] as const).map((v) => ({ value: v, label: v }))} />
           <span class="label">Order</span>
-          <label class="check"><input type="checkbox" bind:checked={reverse} /> Last sheet first</label>
+          <label class="check"><input type="checkbox" bind:checked={reverse} onchange={showSheets} /> Last sheet first</label>
         </div>
       </section>
 
       <section>
         <h2 class="group-title">Two-sided</h2>
-        <label class="check"><input type="checkbox" bind:checked={twoSided} /> Print both sides by hand</label>
+        <label class="check"><input type="checkbox" bind:checked={twoSided} onchange={showSheets} disabled={plan?.sheets === 1} /> Print both sides by hand</label>
         <p class="faint small hint">
-          {caps?.duplex ? "This printer can also print two-sided on its own." : "Prints the fronts, then asks you to put the stack back for the backs."}
+          {plan?.sheets === 1 ? "Everything fits on one side." : caps?.duplex ? "This printer can also print two-sided on its own." : "Prints the fronts, then asks you to put the stack back for the backs."}
         </p>
       </section>
 
@@ -491,7 +577,7 @@
         <h2 class="group-title">Paper</h2>
         <div class="props">
           <label class="label" for="print-media">Size</label>
-          <select id="print-media" bind:value={media}>
+          <select id="print-media" bind:value={media} onchange={showSheets}>
             {#each papers as m (m)}<option value={m}>{paperName(m)}</option>{/each}
           </select>
           {#if caps?.media_types.length}
@@ -503,7 +589,7 @@
           {/if}
           {#if caps?.borderless}
             <span class="label">Edges</span>
-            <label class="check"><input type="checkbox" bind:checked={borderless} /> Borderless</label>
+            <label class="check"><input type="checkbox" bind:checked={borderless} onchange={showSheets} /> Borderless</label>
           {/if}
           <span class="label" id="print-tone">Colour</span>
           <Seg aria-labelledby="print-tone" value={tone} onchange={(v) => (tone = v)}
@@ -542,6 +628,7 @@
   .status.err { color: var(--danger); }
   .status:has(.spinner) { color: var(--text); }
   .flip { border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 8px; padding: 12px 14px; display: grid; gap: 10px; color: var(--text); font-size: 0.8125rem; }
+  .flip-actions input { width: 68px; }
   .flip-actions { display: flex; gap: 6px; }
   .drop {
     min-height: 260px; display: grid; place-content: center; gap: 4px; text-align: center;
@@ -579,5 +666,6 @@
   .more { text-align: center; }
   section { display: grid; gap: 8px; }
   .check { display: flex; gap: 8px; align-items: center; font-size: 0.8125rem; }
+  .warn { color: var(--warn); margin-bottom: 10px; }
   .hint { margin-top: -2px; }
 </style>

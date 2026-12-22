@@ -66,6 +66,17 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+fn defaults_path(host: &str) -> PathBuf {
+    let id = host.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    platen_core::device::config_dir().join(format!("print-{id}.json"))
+}
+
+#[tauri::command]
+pub fn print_defaults(st: State<'_, AppState>) -> Res<Option<serde_json::Value>> {
+    let path = defaults_path(scanner(&st)?.host());
+    Ok(std::fs::read(path).ok().and_then(|data| serde_json::from_slice(&data).ok()))
+}
+
 #[tauri::command]
 pub async fn print_caps(st: State<'_, AppState>) -> Res<PrintCaps> {
     let p = printer(&st)?;
@@ -92,13 +103,18 @@ pub async fn print_preview(job: PrintJob, slot: usize, dpi: Option<u32>) -> Res<
 
 /// Send the job, emitting `print-progress` after each sheet. Returns the number of jobs sent.
 #[tauri::command]
-pub async fn print(app: AppHandle, st: State<'_, AppState>, job: PrintJob) -> Res<usize> {
+pub async fn print(app: AppHandle, st: State<'_, AppState>, job: PrintJob, skip: Option<usize>) -> Res<usize> {
     let p = printer(&st)?;
+    let defaults = defaults_path(scanner(&st)?.host());
     let stop = start(&st);
     let res = blocking(move || {
-        let jobs = job.run_until(&p, "scan", &stop, |done, total| {
+        let jobs = job.run_from(&p, "scan", &stop, skip.unwrap_or(0), |done, total| {
             let _ = app.emit("print-progress", Progress { done, total });
         })?;
+        let mut prefs = serde_json::json!(job.opts);
+        prefs["clean"] = job.clean.into();
+        let _ = std::fs::create_dir_all(platen_core::device::config_dir());
+        let _ = std::fs::write(defaults, prefs.to_string());
         Ok(jobs.len())
     })
     .await;
@@ -119,17 +135,15 @@ fn stopped<T>(st: &AppState, res: Res<T>) -> Res<T> {
     }
 }
 
-/// Stop the copy or print in progress: no more sheets are sent, a running scan is aborted, and jobs
-/// already queued on the printer are cancelled.
+/// The print worker knows which job IDs it owns. A copy may still be scanning.
 #[tauri::command]
-pub async fn stop_job(st: State<'_, AppState>) -> Res<usize> {
+pub async fn stop_job(st: State<'_, AppState>, scanning: bool) -> Res<()> {
     st.stop.store(true, std::sync::atomic::Ordering::Relaxed);
-    let (sc, p) = (scanner(&st)?, printer(&st)?);
-    blocking(move || {
-        sc.cancel_scan();
-        p.cancel_active()
-    })
-    .await
+    if scanning {
+        let sc = scanner(&st)?;
+        blocking(move || { sc.cancel_scan(); Ok(()) }).await?;
+    }
+    Ok(())
 }
 
 fn copy_dir(st: &AppState) -> Res<PathBuf> {

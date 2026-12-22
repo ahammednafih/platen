@@ -374,7 +374,8 @@ impl Platen {
     pub fn stop_job(&self) -> Result<u32> {
         self.stop.store(true, Ordering::Relaxed);
         self.scanner()?.cancel_scan();
-        Ok(self.printer()?.cancel_active()? as u32)
+        // The print worker cancels only the IDs accepted during this run.
+        Ok(0)
     }
 
     pub fn copy_reset(&self) {
