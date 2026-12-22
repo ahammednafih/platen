@@ -16,6 +16,8 @@ import com.kanamlabs.platen.core.Output
 import com.kanamlabs.platen.core.Page
 import com.kanamlabs.platen.core.PageAction
 import com.kanamlabs.platen.core.PageResult
+import com.kanamlabs.platen.core.PassportLayout
+import com.kanamlabs.platen.core.PassportPart
 import com.kanamlabs.platen.core.PlatenException
 import com.kanamlabs.platen.core.Preset
 import com.kanamlabs.platen.core.PrintCaps
@@ -40,6 +42,8 @@ data class SavedPrinter(val base: String, val model: String, val nickname: Strin
     val label get() = nickname ?: model
 }
 
+data class Passport(val layout: PassportLayout, val scans: List<String> = emptyList())
+
 data class AppState(
     val device: Device? = null,
     val finding: Boolean = false,
@@ -51,6 +55,7 @@ data class AppState(
     val session: SessionView? = null,
     val drafts: List<Draft> = emptyList(),
     val top: TopHalf? = null,
+    val passport: Passport? = null,
     val busy: String? = null,
     val message: String? = null,
     val files: List<SavedFile> = emptyList(),
@@ -373,6 +378,29 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun cancelLong() = _state.update { it.copy(top = null) }
 
+    fun startPassport() = _state.update { it.copy(passport = Passport(platen.passportLayout())) }
+
+    fun passportLayout(layout: PassportLayout) = _state.update { s -> s.copy(passport = s.passport?.takeIf { it.scans.isEmpty() }?.copy(layout = layout) ?: s.passport) }
+
+    fun passportScan(redo: Boolean = false) {
+        val p = _state.value.passport ?: return
+        val i = if (redo || p.scans.size == 3) p.scans.size - 1 else p.scans.size
+        val parts = PassportPart.entries
+        if (!redo && p.scans.size == 3) return passportFinish(p)
+        work("Scanning the ${passportName(parts[i]).lowercase()}", { platen.passportScan(p.layout, parts[i]) }) { path ->
+            val next = p.copy(scans = p.scans.take(i) + path)
+            _state.update { it.copy(passport = next) }
+            if (next.scans.size == 3) passportFinish(next)
+        }
+    }
+
+    private fun passportFinish(p: Passport) = work("Laying out the passport pages", { platen.passportFinish(p.layout, p.scans, null) }) { r ->
+        _state.update { it.copy(passport = null) }
+        placed(r)
+    }
+
+    fun cancelPassport() = _state.update { it.copy(passport = null) }
+
     fun cancelScan() = viewModelScope.launch(Dispatchers.IO) { platen.cancelScan() }
 
     fun edit(index: Int, edit: Edit) = work("Working", { platen.editPage(index.toUInt(), edit) }, ::placed)
@@ -444,4 +472,10 @@ internal fun loadPrinters(prefs: android.content.SharedPreferences): List<SavedP
         val o = arr.getJSONObject(i)
         SavedPrinter(o.getString("base"), o.getString("model"), o.optString("nickname").takeIf { !o.isNull("nickname") && it.isNotEmpty() })
     }
+}
+
+fun passportName(part: PassportPart) = when (part) {
+    PassportPart.COVER -> "Front cover"
+    PassportPart.PHOTO -> "Photo page"
+    PassportPart.ADDRESS -> "Address page"
 }

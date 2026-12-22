@@ -40,6 +40,7 @@ final class AppModel {
     var session: SessionView?
     var drafts: [Draft]
     var top: TopHalf?
+    var passport: Passport?
     var busy: String?
     var message: String?
     var files: [SavedFile] = []
@@ -388,6 +389,32 @@ final class AppModel {
 
     func cancelLong() { top = nil }
 
+    func startPassport() { passport = Passport(layout: platen.passportLayout()) }
+
+    func passportScan(redo: Bool = false) {
+        guard let p = passport else { return }
+        if !redo, p.scans.count == 3 { return passportFinish(p) }
+        let i = redo ? p.scans.count - 1 : p.scans.count
+        let part = PassportPart.all[i]
+        let platen = platen
+        work("Scanning the \(part.name.lowercased())", { try platen.passportScan(layout: p.layout, part: part) }) { path in
+            var next = p
+            next.scans = Array(p.scans.prefix(i)) + [path]
+            self.passport = next
+            if next.scans.count == 3 { self.passportFinish(next) }
+        }
+    }
+
+    private func passportFinish(_ p: Passport) {
+        let platen = platen
+        work("Laying out the passport pages", { try platen.passportFinish(layout: p.layout, parts: p.scans, at: nil) }) { r in
+            self.passport = nil
+            self.placed(r)
+        }
+    }
+
+    func cancelPassport() { passport = nil }
+
     func cancelScan() {
         let platen = platen
         Task.detached { platen.cancelScan() }
@@ -554,5 +581,22 @@ extension Error {
     var text: String {
         if let e = self as? PlatenError, case let .Failed(message) = e { return message }
         return localizedDescription
+    }
+}
+
+struct Passport {
+    var layout: PassportLayout
+    var scans: [String] = []
+}
+
+extension PassportPart {
+    static let all: [PassportPart] = [.cover, .photo, .address]
+
+    var name: String {
+        switch self {
+        case .cover: "Front cover"
+        case .photo: "Photo page"
+        case .address: "Address page"
+        }
     }
 }

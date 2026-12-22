@@ -94,6 +94,9 @@ import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -116,6 +119,8 @@ import com.kanamlabs.platen.core.Draft
 import com.kanamlabs.platen.core.Fill
 import com.kanamlabs.platen.core.Output
 import com.kanamlabs.platen.core.Page
+import com.kanamlabs.platen.core.PassportLayout
+import com.kanamlabs.platen.core.PassportPart
 import com.kanamlabs.platen.core.SheetFormat
 import com.kanamlabs.platen.core.SizeId
 import kotlinx.coroutines.Dispatchers
@@ -378,7 +383,11 @@ private fun SessionPane(model: AppModel, state: AppState, padding: PaddingValues
                 }
             }
         }
-        val idle = state.busy == null && state.top == null
+        val passport = state.passport
+        AnimatedVisibility(passport != null && state.busy == null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+            if (passport != null) PassportCard(passport, model)
+        }
+        val idle = state.busy == null && state.top == null && state.passport == null
         if (state.selection != null && state.busy == null) SelectionBar(model, state, onPrint = { model.print(it) }, onExport = { model.exporting(ExportRequest(it)) })
         else HorizontalFloatingToolbar(
             expanded = true,
@@ -396,6 +405,7 @@ private fun SessionPane(model: AppModel, state: AppState, padding: PaddingValues
         ) {
             ToolbarButton(R.drawable.ic_tune, "Scan settings") { showSettings = true }
             ToolbarButton(R.drawable.ic_long_page, "Scan a long page", enabled = idle && state.device != null) { model.scanTop() }
+            ToolbarButton(R.drawable.ic_passport, "Scan a passport", enabled = idle && state.device != null) { model.startPassport() }
             ToolbarButton(R.drawable.ic_add_file, "Add a PDF or image", enabled = idle) { pick.launch(arrayOf("application/pdf", "image/jpeg", "image/png")) }
             ToolbarButton(R.drawable.ic_export, "Export", enabled = session.pages.isNotEmpty()) { model.exporting(ExportRequest("")) }
             ToolbarButton(R.drawable.ic_print, "Print", enabled = session.pages.isNotEmpty() && idle) { model.print("") }
@@ -666,4 +676,38 @@ fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onDone: (S
         confirmButton = { TextButton(onClick = { onDone(name.text.trim()) }, enabled = name.text.isNotBlank()) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+@Composable
+private fun PassportCard(passport: Passport, model: AppModel) {
+    val parts = PassportPart.entries
+    val part = parts[minOf(passport.scans.size, 2)]
+    val name = passportName(part).lowercase()
+    val text = when {
+        part == PassportPart.COVER -> "Close the passport and put the front cover face down in the corner of the glass marked with the arrow."
+        passport.layout == PassportLayout.ONE_PAGE -> "Open the passport at the $name and put that page face down in the corner of the glass. The facing page can lie past it."
+        else -> "Open the passport at the $name and put it face down in the corner of the glass, both pages flat."
+    }
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Passport · ${minOf(passport.scans.size + 1, 3)} of 3", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            val layouts = listOf(PassportLayout.ONE_PAGE to "One page", PassportLayout.TWO_PAGES to "Two pages", PassportLayout.SHRUNK to "Smaller")
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                layouts.forEachIndexed { i, (layout, label) ->
+                    SegmentedButton(
+                        selected = passport.layout == layout,
+                        onClick = { model.passportLayout(layout) },
+                        enabled = passport.scans.isEmpty() || passport.layout == layout,
+                        shape = SegmentedButtonDefaults.itemShape(i, layouts.size),
+                    ) { Text(label) }
+                }
+            }
+            Text(text, style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { model.passportScan() }, shapes = ButtonDefaults.shapes(), modifier = Modifier.weight(1f)) { Text("Scan $name") }
+                if (passport.scans.isNotEmpty()) TextButton(onClick = { model.passportScan(redo = true) }, shapes = ButtonDefaults.shapes()) { Text("Rescan") }
+                TextButton(onClick = model::cancelPassport, shapes = ButtonDefaults.shapes()) { Text("Cancel") }
+            }
+        }
+    }
 }
