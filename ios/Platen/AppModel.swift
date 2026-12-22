@@ -55,6 +55,7 @@ final class AppModel {
     var shrinking: (file: URL, folder: String?)?
     var outcome = 0
     var renamingScan = false
+    var reviewing = false
     var failure = 0
 
     init() {
@@ -329,6 +330,11 @@ final class AppModel {
     func edit(_ index: Int, _ edit: Edit) {
         let platen = platen
         work("Working", { try platen.editPage(index: UInt32(index), edit: edit) }, done: placed)
+    }
+
+    func mark(_ index: Int, _ page: Page, _ marks: [Mark]) {
+        let platen = platen
+        work("Applying markup", { try platen.markPage(index: UInt32(index), file: page.file, marks: marks) }, done: placed)
     }
 
     func fill(_ index: Int) {

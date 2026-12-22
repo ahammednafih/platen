@@ -12,12 +12,15 @@ struct PageTools: View {
     @State private var levels = false
     @State private var perspective = false
     @State private var splitting = false
+    @State private var marking = false
+    @State private var extracting = false
 
     var body: some View {
         NavigationStack {
             List {
                 Section("Page") {
                     tool("View", "eye", close: false, onView)
+                    tool("Mark up…", "pencil.tip.crop.circle", close: false) { marking = true }
                     tool("Retake", "arrow.clockwise") { model.scan(replace: index) }
                     tool("Move earlier", "arrow.left", enabled: index > 0) { model.movePage(index, index - 1) }
                     tool("Move later", "arrow.right", enabled: index < count - 1) { model.movePage(index, index + 1) }
@@ -32,6 +35,7 @@ struct PageTools: View {
                     tool("Crop…", "crop.rotate", close: false) { cropping = true }
                     tool("Correct perspective…", "skew", close: false) { perspective = true }
                     tool("Split…", "rectangle.split.2x1", close: false) { splitting = true }
+                    tool("Extract items…", "rectangle.dashed", close: false) { extracting = true }
                 }
                 Section("Clean up") {
                     tool("Auto clean", "wand.and.stars") { model.edit(index, .cleanup) }
@@ -51,6 +55,8 @@ struct PageTools: View {
             .navigationDestination(isPresented: $cropping) { CropView(page: page, index: index) { dismiss() } }
             .navigationDestination(isPresented: $perspective) { PerspectiveView(page: page, index: index) { dismiss() } }
             .navigationDestination(isPresented: $splitting) { SplitView(page: page, indices: [index]) { dismiss() } }
+            .navigationDestination(isPresented: $marking) { MarkupView(page: page, index: index) { dismiss() } }
+            .navigationDestination(isPresented: $extracting) { ExtractView(page: page, index: index) { dismiss() } }
             .navigationDestination(isPresented: $levels) { LevelsView(page: page, index: index) { dismiss() } }
         }
         .presentationDetents([.medium, .large])

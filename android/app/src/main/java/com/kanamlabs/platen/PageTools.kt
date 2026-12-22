@@ -41,6 +41,8 @@ import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BrightnessMedium
+import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Transform
 import androidx.compose.material.icons.outlined.VerticalSplit
 import androidx.compose.material.icons.outlined.Contrast
@@ -97,11 +99,14 @@ fun PageTools(model: AppModel, page: Page, index: Int, count: Int, onView: () ->
     var levels by remember { mutableStateOf(false) }
     var perspective by remember { mutableStateOf(false) }
     var splitting by remember { mutableStateOf(false) }
+    var marking by remember { mutableStateOf(false) }
+    var extracting by remember { mutableStateOf(false) }
     val act = { block: () -> Unit -> block(); onDismiss() }
     Sheet(onDismiss) {
         Text("Page ${index + 1}", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
         OptionGroup("Page") {
             OptionRow(Icons.Outlined.Visibility, "View", onClick = onView)
+            OptionRow(Icons.Outlined.Draw, "Mark up…") { marking = true }
             OptionRow(Icons.Outlined.Refresh, "Retake") { act { model.scan(replace = index) } }
             OptionRow(Icons.AutoMirrored.Outlined.ArrowBack, "Move earlier", enabled = index > 0) { act { model.movePage(index, index - 1) } }
             OptionRow(Icons.AutoMirrored.Outlined.ArrowForward, "Move later", enabled = index < count - 1) { act { model.movePage(index, index + 1) } }
@@ -116,6 +121,7 @@ fun PageTools(model: AppModel, page: Page, index: Int, count: Int, onView: () ->
             OptionRow(Icons.Outlined.CropFree, "Crop…") { cropping = true }
             OptionRow(Icons.Outlined.Transform, "Correct perspective…") { perspective = true }
             OptionRow(Icons.Outlined.VerticalSplit, "Split…") { splitting = true }
+            OptionRow(Icons.Outlined.SelectAll, "Extract items…") { extracting = true }
         }
         OptionGroup("Clean up") {
             OptionRow(Icons.Outlined.AutoAwesome, "Auto clean") { act { model.edit(index, Edit.Cleanup) } }
@@ -132,6 +138,8 @@ fun PageTools(model: AppModel, page: Page, index: Int, count: Int, onView: () ->
     if (cropping) CropDialog(model, page, index, onDismiss = { cropping = false }, onDone = { cropping = false; onDismiss() })
     if (perspective) PerspectiveDialog(model, page, index, onDismiss = { perspective = false }, onDone = { perspective = false; onDismiss() })
     if (splitting) SplitDialog(model, page, listOf(index), onDismiss = { splitting = false }, onDone = { splitting = false; onDismiss() })
+    if (marking) MarkupScreen(model, page, index, onDismiss = { marking = false }, onDone = { marking = false; onDismiss() })
+    if (extracting) ExtractScreen(model, page, index, onDismiss = { extracting = false }, onDone = { extracting = false; onDismiss() })
     if (levels) LevelsDialog(model, page, index, onDismiss = { levels = false }, onDone = { levels = false; onDismiss() })
 }
 
