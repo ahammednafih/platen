@@ -53,8 +53,9 @@ pub fn scan(scanner: &Scanner, s: Settings, layout: Layout, part: Part, dir: &Pa
 /// The finished sheets from the cover, photo and address scans, saved as session pages.
 pub fn finish(s: Settings, layout: Layout, parts: &[PathBuf; 3], dir: &Path) -> Result<Vec<Captured>> {
     let t0 = Instant::now();
-    let [cover, photo, address] = [0, 1, 2].map(|i| session::load_rgb(&parts[i]));
-    let sheets = compose(layout, &cover?, &photo?, &address?, s.dpi);
+    let load = |i: usize, part| Ok::<_, anyhow::Error>(at_dpi(session::load_rgb(&parts[i])?, layout, part, s.dpi));
+    let (cover, photo, address) = (load(0, Part::Cover)?, load(1, Part::Photo)?, load(2, Part::Address)?);
+    let sheets = compose(layout, &cover, &photo, &address, s.dpi);
     let n = sheets.len();
     let mut out = Vec::new();
     for (i, sheet) in sheets.into_iter().enumerate() {
@@ -72,6 +73,16 @@ pub fn finish(s: Settings, layout: Layout, parts: &[PathBuf; 3], dir: &Path) -> 
         first.page.secs = t0.elapsed().as_secs_f32();
     }
     Ok(out)
+}
+
+/// Resolution can change between the scans, so bring a part to the size it should have at `dpi`.
+fn at_dpi(img: RgbImage, layout: Layout, part: Part, dpi: u32) -> RgbImage {
+    let (w, h) = layout.region(part);
+    let (w, h) = (w * dpi / 300, h * dpi / 300);
+    if img.width().abs_diff(w) * 20 <= w {
+        return img;
+    }
+    imageops::resize(&img, w, h, imageops::FilterType::Triangle)
 }
 
 pub fn compose(layout: Layout, cover: &RgbImage, photo: &RgbImage, address: &RgbImage, dpi: u32) -> Vec<RgbImage> {
@@ -143,6 +154,17 @@ mod tests {
         assert_eq!(s.get_pixel(px(140.0, 300), px(60.0, 300))[0], 20);
         assert_eq!(s.get_pixel(px(45.0, 300), px(200.0, 300))[0], 30);
         assert_eq!(s.get_pixel(px(140.0, 300), px(200.0, 300))[0], 255);
+    }
+
+    #[test]
+    fn a_part_scanned_at_another_resolution_keeps_its_size_on_paper() {
+        let (w, h) = Layout::OnePage.region(Part::Photo);
+        let double = RgbImage::from_pixel(w * 2, h * 2, image::Rgb([20, 20, 20]));
+        let fixed = at_dpi(double, Layout::OnePage, Part::Photo, 300);
+        assert_eq!((fixed.width(), fixed.height()), (w, h));
+        let near = RgbImage::from_pixel(w - 7, h - 3, image::Rgb([20, 20, 20]));
+        let kept = at_dpi(near, Layout::OnePage, Part::Photo, 300);
+        assert_eq!((kept.width(), kept.height()), (w - 7, h - 3));
     }
 
     #[test]
