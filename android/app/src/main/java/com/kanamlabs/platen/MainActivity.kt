@@ -1,5 +1,9 @@
 package com.kanamlabs.platen
 
+import kotlinx.coroutines.delay
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -122,6 +126,15 @@ fun AppRoot(model: AppModel, state: AppState, incoming: List<File>, onIncomingTa
     var shrinkFile by remember { mutableStateOf<Pair<File, String?>?>(null) }
     var switching by remember { mutableStateOf(false) }
 
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(15_000)
+                model.poll()
+            }
+        }
+    }
     LaunchedEffect(Unit) { model.outcomes.collect { ok -> if (ok) Haptics.confirm(view) else Haptics.reject(view) } }
     LaunchedEffect(incoming) {
         if (incoming.isEmpty()) return@LaunchedEffect
@@ -209,8 +222,8 @@ fun AppRoot(model: AppModel, state: AppState, incoming: List<File>, onIncomingTa
                         ) {
                             Text(
                                 when {
+                                    state.device != null -> if (state.offline) "${state.device.name}, offline" else state.device.name
                                     state.finding -> "Looking for the printer…"
-                                    state.device != null -> state.device.name
                                     else -> "No printer found"
                                 },
                                 maxLines = 1,

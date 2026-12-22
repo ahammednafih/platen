@@ -117,7 +117,20 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }) { d -> _state.update { it.copy(drafts = d) } }
     }
 
-    fun find() {
+    /** Looks again while no printer is connected, and notices when the connected one goes away or comes back. */
+    suspend fun poll() {
+        val s = _state.value
+        if (s.device == null) {
+            if (s.busy == null) find(quiet = true)
+        } else if (s.printCaps == null && !s.offline) {
+            refreshDevice()
+        } else {
+            val status = withContext(Dispatchers.IO) { runCatching { platen.status() }.getOrNull() }
+            if (status != null) _state.update { it.copy(status = status) }
+        }
+    }
+
+    fun find(quiet: Boolean = false) {
         if (_state.value.finding) return
         _state.update { it.copy(finding = true) }
         viewModelScope.launch {
@@ -126,7 +139,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(device = device) }
                 refreshDevice()
             } catch (e: Exception) {
-                _state.update { it.copy(message = e.message, device = null) }
+                _state.update { it.copy(message = if (quiet) it.message else e.message, device = null) }
             } finally {
                 _state.update { it.copy(finding = false) }
             }
@@ -140,7 +153,9 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun connectFound(): Device {
+        val before = _state.value.current
         val found = findScanner(getApplication(), 8_000) ?: throw IOException("No scanner found. Is it on, and is this phone on the same Wi-Fi?")
+        _state.value.device?.takeIf { _state.value.current != before }?.let { return it }
         remember(listOf(found))
         val device = platen.connect(found.base, labelOf(found.base, found.name))
         choose(found.base)

@@ -101,7 +101,18 @@ final class AppModel {
 
     // MARK: Printers
 
-    func find() {
+    /// Looks again while no printer is connected, and notices when the connected one goes away or comes back.
+    func poll() async {
+        if device == nil {
+            if busy == nil { find(quiet: true) }
+        } else if printCaps == nil, !offline {
+            refreshDevice()
+        } else if let s = try? await off({ [platen] in try platen.status() }) {
+            status = s
+        }
+    }
+
+    func find(quiet: Bool = false) {
         guard !finding else { return }
         finding = true
         Task {
@@ -113,9 +124,10 @@ final class AppModel {
             }
             guard let found = await Discovery.first(within: 8) else {
                 device = nil
-                say("No scanner found. Is it on, and is this phone on the same Wi-Fi?")
+                if !quiet { say("No scanner found. Is it on, and is this phone on the same Wi-Fi?") }
                 return
             }
+            guard device == nil || !quiet else { return }
             remember([found])
             let label = labelOf(found.base, found.name)
             do {
@@ -123,7 +135,7 @@ final class AppModel {
                 choose(found.base)
                 refreshDevice()
             } catch {
-                say(error.text)
+                if !quiet { say(error.text) }
             }
         }
     }
