@@ -129,3 +129,20 @@ fn keeps_the_workflow_with_a_preset_and_the_usual_export_choices() {
     assert_eq!((p.export_opts().color, p.export_opts().max_mb), (usual.color, usual.max_mb));
     p.close_session();
 }
+
+#[test]
+fn edits_saved_files_as_a_new_draft_and_leaves_them_alone() {
+    let (p, root, _turn) = app();
+    let files = vec![image(&root, "saved-b.png", 90, 120, 200), image(&root, "saved-a.png", 160, 90, 40)];
+    let before = std::fs::read(&files[0]).unwrap();
+    let first = p.edit_files(files.clone(), "saved".into()).unwrap();
+    assert_eq!((first.name.as_str(), first.pages[0].w, first.pages[1].w), ("saved_merged", 90, 160));
+    p.edit_page(0, Edit::RotateRight).unwrap();
+    assert_eq!(std::fs::read(&files[0]).unwrap(), before);
+    let shown = p.drafts().into_iter().find(|d| d.name == "saved_merged").unwrap().preview.unwrap();
+    assert_eq!(shown, p.session().unwrap().pages[0].path);
+    assert_eq!(p.edit_files(files, "saved".into()).unwrap().name, "saved_merged_2");
+    assert!(p.edit_files(vec!["/missing.png".into()], "saved".into()).is_err());
+    assert!(!p.drafts().iter().any(|d| d.name == "saved_copy"));
+    p.close_session();
+}

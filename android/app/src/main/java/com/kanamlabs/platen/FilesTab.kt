@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Compress
+import androidx.compose.material.icons.outlined.FileCopy
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.FilledTonalButton
@@ -36,6 +38,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,6 +53,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -59,7 +64,8 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-fun FilesTab(model: AppModel, state: AppState, padding: PaddingValues, onPrint: (File) -> Unit, onShrink: (File, String?) -> Unit) {
+fun FilesTab(model: AppModel, state: AppState, padding: PaddingValues, onPrint: (File) -> Unit, onShrink: (File, String?) -> Unit, onEdited: () -> Unit) {
+    var merging by remember { mutableStateOf<List<SavedFile>?>(null) }
     val context = LocalContext.current
     LaunchedEffect(Unit) { model.loadFiles() }
     val pickPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -86,6 +92,19 @@ fun FilesTab(model: AppModel, state: AppState, padding: PaddingValues, onPrint: 
                 }
             }
         }
+        if (state.files.any { it.printable }) item(span = { GridItemSpan(maxLineSpan) }) {
+            val picked = merging
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (picked == null) TextButton(onClick = { merging = emptyList() }, shapes = ButtonDefaults.shapes()) { Text("Merge files into a scan") }
+                else {
+                    FilledTonalButton(onClick = { model.editFiles(picked, onEdited) }, enabled = picked.isNotEmpty() && state.busy == null, shapes = ButtonDefaults.shapes()) {
+                        Text(if (picked.size == 1) "Edit as copy" else "Merge ${picked.size} in order")
+                    }
+                    TextButton(onClick = { merging = null }, shapes = ButtonDefaults.shapes()) { Text("Cancel") }
+                    Text(if (picked.isEmpty()) "Tap files in order" else state.busy?.let { "$it…" }.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
         if (state.files.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
@@ -101,7 +120,8 @@ fun FilesTab(model: AppModel, state: AppState, padding: PaddingValues, onPrint: 
         }
         items(state.files, key = { it.uri.toString() }) { f ->
             var menu by remember { mutableStateOf(false) }
-            val printable = f.mime == "application/pdf" || f.mime.startsWith("image/")
+            val printable = f.printable
+            val place = merging?.indexOf(f) ?: -1
             val thumb by produceState<Bitmap?>(null, f.uri) {
                 value = withContext(Dispatchers.IO) {
                     runCatching {
@@ -109,8 +129,12 @@ fun FilesTab(model: AppModel, state: AppState, padding: PaddingValues, onPrint: 
                     }.getOrNull()
                 }
             }
-            Surface(onClick = { openUri(context, f.uri, f.mime) }, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.animateItem()) {
+            Surface(onClick = {
+                val picked = merging
+                if (picked == null) openUri(context, f.uri, f.mime) else if (printable) merging = if (f in picked) picked - f else picked + f
+            }, border = if (place >= 0) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.animateItem().semantics { if (merging != null) selected = place >= 0 }) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    if (place >= 0) Text("${place + 1}", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
                     Paper(Modifier.size(44.dp, 60.dp)) {
                         thumb?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
                             ?: Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -130,6 +154,7 @@ fun FilesTab(model: AppModel, state: AppState, padding: PaddingValues, onPrint: 
                         IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) { Icon(Icons.Default.MoreVert, contentDescription = "More for ${f.name}") }
                         DropdownMenu(menu, { menu = false }) {
                             DropdownMenuItem({ Text("Share") }, { menu = false; shareUri(context, f.uri, f.mime) }, leadingIcon = { Icon(Icons.Outlined.Share, null) })
+                            if (printable) DropdownMenuItem({ Text("Edit as copy") }, { menu = false; model.editFiles(listOf(f), onEdited) }, enabled = state.busy == null, leadingIcon = { Icon(Icons.Outlined.FileCopy, null) })
                             if (printable) DropdownMenuItem({ Text("Print") }, {
                                 menu = false
                                 model.work("Opening", { model.saveFolder.copyToCache(f.uri, f.name) }, onPrint)

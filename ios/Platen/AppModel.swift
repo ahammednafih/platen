@@ -291,6 +291,16 @@ final class AppModel {
         }) { self.drafts = platen.drafts() }
     }
 
+    func editFiles(_ files: [URL]) {
+        let platen = platen
+        let name = dated("yyyy-MM-dd_HHmm")
+        work("Opening a copy", { try platen.editFiles(paths: files.map(\.path), name: name) }) { v in
+            self.selection = nil
+            self.show(v)
+            self.tab = .scan
+        }
+    }
+
     func rename(_ name: String) {
         let platen = platen
         work(nil, { try platen.renameSession(name: name) }, done: show)
