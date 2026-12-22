@@ -15,6 +15,13 @@ struct PlatenApp: App {
                     guard phase == .active else { return }
                     if model.device == nil { model.find() } else { model.refreshDevice() }
                 }
+                .task(id: phase) {
+                    while phase == .active {
+                        try? await Task.sleep(for: .seconds(15))
+                        if Task.isCancelled { return }
+                        await model.poll()
+                    }
+                }
         }
     }
 }
@@ -105,7 +112,7 @@ struct PrinterMenu: View {
             VStack(spacing: 0) {
                 Text(title).font(.headline).lineLimit(1)
                 HStack(spacing: 3) {
-                    Text(model.finding ? "Looking for the printer…" : model.device?.name ?? "No printer found").lineLimit(1)
+                    Text(model.device.map { model.offline ? "\($0.name), offline" : $0.name } ?? (model.finding ? "Looking for the printer…" : "No printer found")).lineLimit(1)
                     Image(systemName: "chevron.down").imageScale(.small)
                 }
                 .font(.caption)
