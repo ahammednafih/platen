@@ -102,6 +102,7 @@ pub fn default_name() -> String {
 pub struct Draft {
     pub name: String,
     pub pages: usize,
+    pub preview: Option<PathBuf>,
     /// Seconds since the epoch.
     pub modified: u64,
 }
@@ -117,7 +118,8 @@ pub fn drafts(root: &Path) -> Vec<Draft> {
             let pages: Vec<Page> = serde_json::from_slice(&std::fs::read(&json).ok()?).unwrap_or_default();
             let modified = json.metadata().and_then(|m| m.modified()).ok()?;
             let modified = modified.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-            Some(Draft { name: e.file_name().to_string_lossy().into_owned(), pages: pages.len(), modified })
+            let preview = pages.first().map(|p| e.path().join("pages").join(&p.file));
+            Some(Draft { preview, name: e.file_name().to_string_lossy().into_owned(), pages: pages.len(), modified })
         })
         .collect();
     out.sort_by_key(|d| std::cmp::Reverse(d.modified));
@@ -133,7 +135,7 @@ pub fn delete_draft(root: &Path, name: &str) -> Result<()> {
     if !dir.join("session.json").exists() {
         anyhow::bail!("{name} is not a draft");
     }
-    for sub in ["pages", "raw", "thumbs", "text"] {
+    for sub in ["pages", "raw", "thumbs", "text", "ocr"] {
         let _ = std::fs::remove_dir_all(dir.join(sub));
     }
     std::fs::remove_file(dir.join("session.json"))?;

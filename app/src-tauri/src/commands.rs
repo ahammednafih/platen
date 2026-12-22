@@ -153,8 +153,8 @@ pub async fn capabilities(st: State<'_, AppState>) -> Res<Caps> {
 }
 
 #[tauri::command]
-pub fn drafts() -> Vec<Draft> {
-    device::drafts(&device::default_root())
+pub async fn drafts() -> Res<Vec<Draft>> {
+    blocking(|| Ok(device::drafts(&device::default_root()))).await
 }
 
 /// Open (or resume) a session by name; a fresh dated name when none is given.
@@ -266,6 +266,37 @@ pub async fn scan_a4(st: State<'_, AppState>, replace: Option<usize>, at: Option
     let (sc, set, dir) = (scanner(&st)?, *st.settings.lock().unwrap(), session_dir(&st)?);
     let c = blocking(move || capture::scan_a4(&sc, set, &dir)).await?;
     place(&st, c, replace, at)
+}
+
+/// Open saved files in a fresh draft. The originals stay in Saved scans.
+#[tauri::command]
+pub async fn edit_files(st: State<'_, AppState>, paths: Vec<PathBuf>) -> Res<SessionView> {
+    let paths = paths.iter().map(|p| crate::thumbs::allowed(&st, p).ok_or_else(|| "That file is unavailable".to_string()))
+        .collect::<Res<Vec<_>>>()?;
+    let session = blocking(move || {
+        anyhow::ensure!(!paths.is_empty(), "Select a document");
+        let root = device::default_root();
+        let base = format!("{}_{}", device::default_name(), if paths.len() == 1 { "copy" } else { "merged" });
+        let mut dir = root.join(&base);
+        for i in 2.. {
+            if !dir.exists() { break; }
+            dir = root.join(format!("{base}_{i}"));
+        }
+        std::fs::create_dir(&dir)?;
+        let result = (|| -> anyhow::Result<Session> {
+            let mut s = Session::open(dir.clone())?;
+            s.pages = capture::import(&dir, &paths)?;
+            s.save()?;
+            Ok(s)
+        })();
+        if result.is_err() { let _ = std::fs::remove_dir_all(dir); }
+        result
+    }).await?;
+    let mut guard = st.session.lock().unwrap();
+    st.history.lock().unwrap().clear();
+    let v = view(&session);
+    *guard = Some(session);
+    Ok(v)
 }
 
 /// Add every page of the picked PDFs and images at `at` (else at the end), as one undo step.
@@ -423,18 +454,20 @@ fn best_pdf(files: &[PathBuf]) -> Option<&PathBuf> {
 }
 
 #[tauri::command]
-pub fn delete_draft(st: State<'_, AppState>, name: String) -> Res<Vec<Draft>> {
+pub async fn delete_draft(st: State<'_, AppState>, name: String) -> Res<Vec<Draft>> {
     if st.session.lock().unwrap().as_ref().is_some_and(|s| s.name == name) {
         return Err("Close this session before deleting it".into());
     }
-    let root = device::default_root();
-    device::delete_draft(&root, &name).map_err(err)?;
-    Ok(device::drafts(&root))
+    blocking(move || {
+        let root = device::default_root();
+        device::delete_draft(&root, &name)?;
+        Ok(device::drafts(&root))
+    }).await
 }
 
 #[tauri::command]
-pub fn library() -> Vec<device::Saved> {
-    device::library(&device::default_root())
+pub async fn library() -> Res<Vec<device::Saved>> {
+    blocking(|| Ok(device::library(&device::default_root()))).await
 }
 
 /// Page count for previewing; images count as one page.

@@ -141,7 +141,7 @@
       <PrintScreen bind:locked={printLocked} active={view === "print"} {connected} {deviceKey} incoming={toPrint} {actual} onreceived={() => { toPrint = null; actual = false; }} />
     </div>
     {#if view === "library"}
-      <Library onprint={(p) => { toPrint = [p]; view = "print"; }} />
+      <Library bind:working onedit={s => { session = s; view = "scan"; }} onprint={(p) => { toPrint = [p]; view = "print"; }} />
     {:else if view === "copy"}
       <CopyScreen bind:working {connected} onprint={p => { actual = true; toPrint = [p]; view = "print"; }} />
     {:else if view === "scan"}
