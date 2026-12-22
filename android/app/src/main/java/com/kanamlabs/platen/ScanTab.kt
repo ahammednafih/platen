@@ -112,6 +112,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.kanamlabs.platen.core.ColorMode
 import com.kanamlabs.platen.core.ExportOpts
+import com.kanamlabs.platen.core.Draft
 import com.kanamlabs.platen.core.Fill
 import com.kanamlabs.platen.core.Output
 import com.kanamlabs.platen.core.Page
@@ -120,7 +121,6 @@ import com.kanamlabs.platen.core.SizeId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
@@ -158,6 +158,9 @@ fun ScanTab(model: AppModel, state: AppState, padding: PaddingValues) {
 @Composable
 private fun StartPane(model: AppModel, state: AppState, padding: PaddingValues) {
     var name by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var picked by remember { mutableStateOf<Set<String>?>(null) }
+    var deleting by remember { mutableStateOf<List<String>>(emptyList()) }
     val prompt: @Composable () -> Unit = {
         SheetGlyph(Glyph.Empty, active = false, width = 88.dp, modifier = Modifier.padding(top = 8.dp))
         Text("Put a page on the glass", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
@@ -178,9 +181,40 @@ private fun StartPane(model: AppModel, state: AppState, padding: PaddingValues) 
     val drafts: LazyListScope.() -> Unit = {
         if (state.drafts.isNotEmpty()) {
             item { Text("Pick up where you left off", style = MaterialTheme.typography.titleMedium, modifier = Modifier.readable().padding(start = 4.dp, top = 8.dp).semantics { heading() }) }
-            items(state.drafts, key = { it.name }) { d -> DraftRow(model, d.name, d.pages.toInt(), d.modified.toLong(), Modifier.readable()) }
+            val shown = state.drafts.filter { it.name.contains(query.trim(), ignoreCase = true) }
+            item {
+                Column(Modifier.readable(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.drafts.size > 4 || query.isNotEmpty()) {
+                        OutlinedTextField(query, { query = it; if (picked != null) picked = emptySet() }, label = { Text("Search drafts") }, singleLine = true, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val on = picked
+                        if (on == null) TextButton(onClick = { picked = emptySet() }, shapes = ButtonDefaults.shapes()) { Text("Select") }
+                        else {
+                            TextButton(onClick = { picked = if (on.size == shown.size) emptySet() else shown.map { it.name }.toSet() }, shapes = ButtonDefaults.shapes()) { Text(if (on.size == shown.size) "None" else "All") }
+                            TextButton(onClick = { deleting = shown.map { it.name }.filter { it in on } }, enabled = on.isNotEmpty(), shapes = ButtonDefaults.shapes()) { Text("Delete ${on.size}") }
+                            TextButton(onClick = { picked = null }, shapes = ButtonDefaults.shapes()) { Text("Done") }
+                        }
+                    }
+                    if (shown.isEmpty()) Text("No matching drafts.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            items(shown, key = { it.name }) { d ->
+                DraftRow(
+                    d, picked?.contains(d.name),
+                    onOpen = { picked?.let { p -> picked = if (d.name in p) p - d.name else p + d.name } ?: model.newScan(d.name) },
+                    onDelete = { deleting = listOf(d.name) }, Modifier.readable(),
+                )
+            }
         }
     }
+    if (deleting.isNotEmpty()) AlertDialog(
+        onDismissRequest = { deleting = emptyList() },
+        title = { Text(if (deleting.size == 1) "Delete this draft?" else "Delete ${deleting.size} drafts?") },
+        text = { Text("${if (deleting.size == 1) "${deleting[0]}: " else ""}Working scans will be permanently deleted. Exported files will be kept.") },
+        confirmButton = { TextButton(onClick = { model.deleteDrafts(deleting); deleting = emptyList(); picked = null }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { deleting = emptyList() }) { Text("Cancel") } },
+    )
     if (isTabletop()) {
         TabletopSplit(
             Modifier.fillMaxSize().padding(padding),
@@ -210,11 +244,12 @@ private fun StartPane(model: AppModel, state: AppState, padding: PaddingValues) 
 }
 
 @Composable
-private fun DraftRow(model: AppModel, name: String, pages: Int, modified: Long, modifier: Modifier = Modifier) {
-    val cover = remember(name, pages) {
-        File(model.scansDir, "$name/pages").listFiles()?.filter { it.extension == "jpg" || it.extension == "png" }?.minByOrNull { it.lastModified() }?.path
-    }
-    Surface(onClick = { model.newScan(name) }, modifier = modifier, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+private fun DraftRow(draft: Draft, picked: Boolean?, onOpen: () -> Unit, onDelete: () -> Unit, modifier: Modifier = Modifier) {
+    val (name, pages, modified, cover) = draft
+    Surface(
+        onClick = onOpen, modifier = modifier.semantics { if (picked != null) selected = picked }, shape = MaterialTheme.shapes.large,
+        border = if (picked == true) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null, color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Box(Modifier.size(52.dp, 70.dp), contentAlignment = Alignment.Center) {
                 if (cover != null) Paper(Modifier.fillMaxSize()) { FileImage(cover, 160, null, Modifier.fillMaxSize()) }
@@ -223,12 +258,12 @@ private fun DraftRow(model: AppModel, name: String, pages: Int, modified: Long, 
             Column(Modifier.weight(1f)) {
                 Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                 Text(
-                    "${if (pages == 1) "1 page" else "$pages pages"}, ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(modified * 1000))}",
+                    "${plural(pages.toInt(), "page")}, ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(modified.toLong() * 1000))}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            IconButton(onClick = { model.deleteDraft(name) }, shapes = IconButtonDefaults.shapes()) {
+            if (picked == null) IconButton(onClick = onDelete, shapes = IconButtonDefaults.shapes()) {
                 Icon(Icons.Default.Delete, contentDescription = "Delete draft $name", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

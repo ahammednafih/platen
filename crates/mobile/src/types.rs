@@ -224,11 +224,13 @@ pub struct Draft {
     pub name: String,
     pub pages: u32,
     pub modified: u64,
+    /// The first page as it is now.
+    pub preview: Option<String>,
 }
 
 impl From<device::Draft> for Draft {
     fn from(d: device::Draft) -> Self {
-        Draft { name: d.name, pages: d.pages as u32, modified: d.modified }
+        Draft { name: d.name, pages: d.pages as u32, modified: d.modified, preview: d.preview.map(|p| p.to_string_lossy().into_owned()) }
     }
 }
 

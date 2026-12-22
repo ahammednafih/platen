@@ -284,9 +284,11 @@ final class AppModel {
         show(nil)
     }
 
-    func deleteDraft(_ name: String) {
+    func deleteDrafts(_ names: [String]) {
         let platen = platen
-        work(nil, { try platen.deleteDraft(name: name) }) { self.drafts = $0 }
+        work("Deleting", {
+            for name in names { _ = try platen.deleteDraft(name: name) }
+        }) { self.drafts = platen.drafts() }
     }
 
     func rename(_ name: String) {
