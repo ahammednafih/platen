@@ -30,6 +30,7 @@ pub struct SessionView {
     name: String,
     dir: PathBuf,
     pages: Vec<Page>,
+    temporary: bool,
     can_undo: bool,
     can_redo: bool,
 }
@@ -41,7 +42,7 @@ pub struct Exported {
 }
 
 fn view(s: &Session) -> SessionView {
-    SessionView { name: s.name.clone(), dir: s.dir.clone(), pages: s.pages.clone(), can_undo: false, can_redo: false }
+    SessionView { temporary: s.dir.starts_with(crate::temporary::root()), name: s.name.clone(), dir: s.dir.clone(), pages: s.pages.clone(), can_undo: false, can_redo: false }
 }
 
 pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> Res<T> {
@@ -159,13 +160,22 @@ pub async fn drafts() -> Res<Vec<Draft>> {
 
 /// Open (or resume) a session by name; a fresh dated name when none is given.
 #[tauri::command]
-pub fn open_session(st: State<'_, AppState>, name: Option<String>) -> Res<SessionView> {
-    let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(device::default_name);
-    platen_core::session::check_name(name.trim()).map_err(err)?;
-    let s = Session::open(device::default_root().join(name.trim())).map_err(err)?;
+pub async fn open_session(st: State<'_, AppState>, name: Option<String>, temporary: Option<bool>) -> Res<SessionView> {
+    let (tmp, s) = blocking(move || {
+        let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(device::default_name);
+        platen_core::session::check_name(name.trim())?;
+        let tmp = if temporary.unwrap_or(false) {
+            Some(crate::temporary::Temporary::new(&crate::temporary::root())?)
+        } else { None };
+        let root = tmp.as_ref().map(|t| t.dir.clone()).unwrap_or_else(device::default_root);
+        Ok((tmp, Session::open(root.join(name.trim()))?))
+    }).await?;
+    let mut guard = st.session.lock().unwrap();
+    if st.temporary_dir().is_some() { return Err("Close the temporary scan first".into()); }
+    *st.temporary.lock().unwrap() = tmp;
     st.history.lock().unwrap().clear();
     let v = view(&s);
-    *st.session.lock().unwrap() = Some(s);
+    *guard = Some(s);
     Ok(v)
 }
 
@@ -204,7 +214,7 @@ pub async fn scan_to_print(st: State<'_, AppState>, pages: Option<String>) -> Re
         let picked = platen_core::sheet::pick(pages.as_deref().unwrap_or_default(), s.pages.len()).map_err(err)?;
         Session { name: s.name.clone(), dir: s.dir.clone(), pages: picked.into_iter().map(|i| s.pages[i].clone()).collect(), dirty: false }
     };
-    let out = platen_core::device::cache_dir().join("print").join(Session::new_stem()).join(format!("{}.pdf", s.name));
+    let out = st.print_dir().join(format!("{}.pdf", s.name));
     let path = out.clone();
     blocking(move || s.write_pdf(&path)).await?;
     st.picked.lock().unwrap().insert(out.clone());
@@ -229,9 +239,17 @@ pub fn rename_session(st: State<'_, AppState>, name: String) -> Res<SessionView>
 }
 
 #[tauri::command]
+pub fn resume_temporary(st: State<'_, AppState>) -> Option<SessionView> {
+    let guard = st.session.lock().unwrap();
+    let s = guard.as_ref()?;
+    st.temporary_dir().map(|_| with_history(&st, view(s)))
+}
+
+#[tauri::command]
 pub fn close_session(st: State<'_, AppState>) {
     *st.session.lock().unwrap() = None;
     st.history.lock().unwrap().clear();
+    st.end_temporary();
 }
 
 #[tauri::command]
@@ -271,6 +289,7 @@ pub async fn scan_a4(st: State<'_, AppState>, replace: Option<usize>, at: Option
 /// Open saved files in a fresh draft. The originals stay in Saved scans.
 #[tauri::command]
 pub async fn edit_files(st: State<'_, AppState>, paths: Vec<PathBuf>) -> Res<SessionView> {
+    if st.temporary_dir().is_some() { return Err("Close the temporary scan first".into()); }
     let paths = paths.iter().map(|p| crate::thumbs::allowed(&st, p).ok_or_else(|| "That file is unavailable".to_string()))
         .collect::<Res<Vec<_>>>()?;
     let session = blocking(move || {
@@ -439,19 +458,30 @@ pub async fn export(st: State<'_, AppState>, opts: ExportOpts, pages: Option<Str
         }
         Session { name: s.name.clone(), dir: s.dir.clone(), pages: s.pages.clone(), dirty: true }
     };
-    let dir = s.dir.clone();
-    let files = blocking(move || s.export_pages(opts, pages.as_deref().unwrap_or_default())).await?;
+    let temporary = st.temporary_dir().is_some();
+    let files = blocking(move || {
+        let files = s.export_pages(ExportOpts { cleanup: opts.cleanup && !temporary, ..opts }, pages.as_deref().unwrap_or_default())?;
+        if !temporary { return Ok(files); }
+        let root = device::default_root();
+        std::fs::create_dir_all(&root)?;
+        let dest = root.join(&s.name);
+        let dest = if dest.exists() { root.join(format!("{}_{}", s.name, Session::new_stem())) } else { dest };
+        std::fs::create_dir(&dest)?;
+        files.into_iter().map(|file| {
+            let path = dest.join(file.file_name().ok_or_else(|| anyhow::anyhow!("Invalid export name"))?);
+            std::fs::copy(file, &path)?;
+            Ok(path)
+        }).collect()
+    }).await?;
     if opts.open_pdf {
         if let Some(f) = best_pdf(&files) {
             let _ = tauri_plugin_opener::open_path(f, None::<&str>);
         }
     }
-    if opts.open_folder {
-        let _ = tauri_plugin_opener::open_path(&dir, None::<&str>);
+    if let Some(dir) = files.first().and_then(|f| f.parent()).filter(|_| opts.open_folder) {
+        let _ = tauri_plugin_opener::open_path(dir, None::<&str>);
     }
-    if opts.cleanup {
-        *st.session.lock().unwrap() = None;
-    }
+    if opts.cleanup { close_session(st); }
     Ok(Exported { files, closed: opts.cleanup })
 }
 
