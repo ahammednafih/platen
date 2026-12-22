@@ -58,6 +58,8 @@ final class AppModel {
     var reviewing = false
     var sheet: SheetRequest?
     var actualSize: URL?
+    var workflow = Workflow(output: .edit, clean: false)
+    var exporting: ExportRange?
     var failure = 0
 
     init() {
@@ -293,8 +295,28 @@ final class AppModel {
     }
 
     func scan(replace: Int? = nil) {
+        if replace == nil, workflow.output == .idCard { return sheet = SheetRequest(format: .card) }
+        if replace == nil, workflow.output == .receipt { return scanTop() }
         let platen = platen
-        work("Scanning", { try platen.scanPage(replace: replace.map(UInt32.init), at: nil) }, done: placed)
+        work("Scanning", { try platen.scanPage(replace: replace.map(UInt32.init), at: nil) }) { r in
+            if replace == nil { self.scanned(r) } else { self.placed(r) }
+        }
+    }
+
+    private func scanned(_ r: PageResult) {
+        placed(r)
+        guard workflow.clean else { return finish(r) }
+        let platen = platen
+        work("Cleaning up", { try platen.editPage(index: r.index, edit: .cleanup) }) { clean in
+            self.placed(clean)
+            self.finish(clean)
+        }
+    }
+
+    private func finish(_ r: PageResult) {
+        let page = "\(r.index + 1)"
+        if workflow.output == .print { printScan(pages: page) }
+        if workflow.output == .pdf500 { exporting = ExportRange(pages: page, compact: true) }
     }
 
     func importFiles(_ urls: [URL]) {
@@ -320,7 +342,7 @@ final class AppModel {
         let platen = platen
         work("Scanning the bottom half and joining", { try platen.scanBottom(top: top, replace: nil, at: nil) }) { r in
             self.top = nil
-            self.placed(r)
+            self.scanned(r)
         }
     }
 
@@ -372,19 +394,24 @@ final class AppModel {
     }
 
     func savePreset(_ name: String) {
-        let platen = platen
-        work(nil, { try platen.savePreset(name: name) }) { self.presets = $0 }
+        let (platen, workflow) = (platen, workflow)
+        work(nil, { try platen.savePreset(name: name, workflow: workflow) }) { self.presets = $0 }
+    }
+
+    func usePreset(_ p: Preset) {
+        workflow = p.workflow
+        setSettings(p.settings)
     }
 
     func deletePreset(_ name: String) {
         presets = platen.deletePreset(name: name)
     }
 
-    func export(_ opts: ExportOpts, pages: String) {
+    func export(_ opts: ExportOpts, pages: String, remember: Bool = true) {
         let platen = platen
         let folder = session?.name
         work("Exporting", {
-            let out = try platen.export(opts: opts, pages: pages)
+            let out = try platen.export(opts: opts, pages: pages, remember: remember)
             for f in out.files { try Storage.save(URL(fileURLWithPath: f), into: folder) }
             return out
         }) { out in

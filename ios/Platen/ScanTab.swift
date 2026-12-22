@@ -138,7 +138,6 @@ private struct SessionPane: View {
     @State private var viewing: Int?
     @State private var tools: Int?
     @State private var showSettings = false
-    @State private var exporting: ExportRange?
     @State private var dropTarget: Int?
 
     var body: some View {
@@ -185,9 +184,9 @@ private struct SessionPane: View {
         .overlay(alignment: .bottom) {
             Group {
                 if model.selection != nil, model.busy == nil {
-                    SelectionBar { exporting = ExportRange(pages: $0) }
+                    SelectionBar { model.exporting = ExportRange(pages: $0) }
                 } else {
-                    Controls(showSettings: $showSettings) { exporting = ExportRange(pages: "") }
+                    Controls(showSettings: $showSettings) { model.exporting = ExportRange(pages: "") }
                 }
             }
             .padding(.bottom, 12)
@@ -205,7 +204,7 @@ private struct SessionPane: View {
             }
         }
         .sheet(isPresented: $showSettings) { ScanSettingsSheet() }
-        .sheet(item: $exporting) { ExportSheet(pages: $0.pages) }
+        .sheet(item: Bindable(model).exporting) { ExportSheet(pages: $0.pages, compact: $0.compact) }
     }
 
     private func open(_ i: Int, _ file: String) {
@@ -217,7 +216,8 @@ private struct SessionPane: View {
 
 struct ExportRange: Identifiable {
     let pages: String
-    var id: String { pages }
+    var compact = false
+    var id: String { "\(pages)|\(compact)" }
 }
 
 struct Slot: Identifiable {
@@ -334,6 +334,8 @@ private struct SettingsChips: View {
         let s = model.settings
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                if model.workflow.output != .edit { chip(outputLabel(model.workflow.output)) }
+                if model.workflow.clean, model.workflow.output != .idCard { chip("Auto clean") }
                 chip("\(s.dpi) dpi")
                 chip(modeLabel(s.mode))
                 chip(sizeName(model.caps, s.size))
@@ -401,6 +403,16 @@ private struct PageCell: View {
     }
 }
 
+private func outputLabel(_ o: Output) -> String {
+    switch o {
+    case .edit: "Add to draft"
+    case .print: "Open page in Print"
+    case .pdf500: "PDF under 500 KB"
+    case .receipt: "Long receipt"
+    case .idCard: "ID card copy"
+    }
+}
+
 private struct ScanSettingsSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -416,11 +428,12 @@ private struct ScanSettingsSheet: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(model.presets, id: \.name) { p in
-                                Button(p.name) { model.setSettings(p.settings) }
+                                let on = p.settings == s && p.workflow == model.workflow
+                                Button(p.name) { model.usePreset(p) }
                                     .buttonStyle(.bordered)
                                     .buttonBorderShape(.capsule)
-                                    .tint(p.settings == s ? .accentColor : .secondary)
-                                    .accessibilityAddTraits(p.settings == s ? .isSelected : [])
+                                    .tint(on ? .accentColor : .secondary)
+                                    .accessibilityAddTraits(on ? .isSelected : [])
                                     .contextMenu {
                                         if !p.builtin { Button("Delete \(p.name)", systemImage: "trash", role: .destructive) { model.deletePreset(p.name) } }
                                     }
@@ -436,6 +449,14 @@ private struct ScanSettingsSheet: View {
                     if model.presets.contains(where: { !$0.builtin }) {
                         Text("Touch and hold your own preset to delete it.").font(.footnote).foregroundStyle(.secondary)
                     }
+                }
+                Section {
+                    Picker("After scanning", selection: Bindable(model).workflow.output) {
+                        ForEach([Output.edit, .print, .pdf500, .receipt, .idCard], id: \.self) { Text(outputLabel($0)).tag($0) }
+                    }
+                    if model.workflow.output != .idCard { Toggle("Auto clean new scans", isOn: Bindable(model).workflow.clean) }
+                } footer: {
+                    if model.workflow.output == .idCard { Text("Scans both sides in colour at 300 dpi. Review the A4 sheet before printing.") }
                 }
                 Section {
                     Picker("Resolution", selection: binding(\.dpi)) {
@@ -489,6 +510,8 @@ private struct ExportSheet: View {
     @State private var opts: ExportOpts?
     @State private var limit = ""
     @State var pages: String
+    let compact: Bool
+    @State private var sizes: [UInt64] = []
 
     var body: some View {
         let partial = !pages.trimmingCharacters(in: .whitespaces).isEmpty
@@ -496,12 +519,12 @@ private struct ExportSheet: View {
             Form {
                 if let o = opts {
                     Section {
-                        toggle("Colour PDF", "Full quality, as scanned", \.color)
-                        toggle("Share-size PDF", "Smaller, for email and messages", \.share)
-                        toggle("Print-ready PDF", "Clean black on white", \.print)
+                        toggle("Colour PDF", "Full quality, as scanned", \.color, 0)
+                        toggle("Share-size PDF", "Smaller, for email and messages", \.share, 1)
+                        toggle("Print-ready PDF", "Clean black on white", \.print, 2)
                         toggle("Images", "One JPEG or PNG per page", \.images)
                     } footer: {
-                        Text("Saves to \(Storage.label)")
+                        Text("Saves to \(Storage.label).\(sizes.contains { $0 > 0 } ? " Sizes are estimates and may vary." : "")")
                     }
                     Section {
                         LabeledContent("Pages") {
@@ -518,8 +541,7 @@ private struct ExportSheet: View {
                     }
                     Section {
                         Button {
-                            let mb = Float(limit.replacingOccurrences(of: ",", with: "."))
-                            model.export(ExportOpts(color: o.color, share: o.share, print: o.print, images: o.images, cleanup: o.cleanup && !partial, maxMb: mb), pages: pages)
+                            model.export(ExportOpts(color: o.color, share: o.share, print: o.print, images: o.images, cleanup: o.cleanup && !partial, maxMb: mb), pages: pages, remember: !compact)
                             dismiss()
                         } label: {
                             Text("Export").font(.headline).frame(maxWidth: .infinity)
@@ -535,8 +557,9 @@ private struct ExportSheet: View {
             .navigationTitle("Export")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", systemImage: "xmark") { dismiss() } } }
+            .task(id: "\(String(describing: opts))|\(pages)") { await estimate() }
             .onAppear {
-                let saved = model.platen.exportOpts()
+                let saved = compact ? ExportOpts(color: false, share: true, print: false, images: false, cleanup: false, maxMb: 0.5) : model.platen.exportOpts()
                 opts = saved
                 limit = saved.maxMb.map { $0.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int($0))" : "\($0)" } ?? ""
             }
@@ -544,11 +567,26 @@ private struct ExportSheet: View {
         .presentationDetents([.large])
     }
 
-    private func toggle(_ title: String, _ detail: String, _ key: WritableKeyPath<ExportOpts, Bool>) -> some View {
-        Toggle(isOn: Binding(get: { opts?[keyPath: key] ?? false }, set: { opts?[keyPath: key] = $0 })) {
+    private var mb: Float? { Float(limit.replacingOccurrences(of: ",", with: ".")) }
+
+    private func estimate() async {
+        sizes = []
+        guard let o = opts, o.color || o.share || o.print else { return }
+        try? await Task.sleep(for: .milliseconds(450))
+        guard !Task.isCancelled else { return }
+        let (platen, pages) = (model.platen, pages)
+        let found = try? await off { try platen.estimateExport(opts: o, pages: pages) }
+        if !Task.isCancelled { sizes = found ?? [] }
+    }
+
+    private func toggle(_ title: String, _ detail: String, _ key: WritableKeyPath<ExportOpts, Bool>, _ slot: Int? = nil) -> some View {
+        let bytes = slot.flatMap { sizes.indices.contains($0) ? sizes[$0] : nil } ?? 0
+        let over = mb.map { Float(bytes) > $0 * 1_000_000 } ?? false
+        return Toggle(isOn: Binding(get: { opts?[keyPath: key] ?? false }, set: { opts?[keyPath: key] = $0 })) {
             VStack(alignment: .leading) {
                 Text(title)
                 Text(detail).font(.caption).foregroundStyle(.secondary)
+                if bytes > 0 { Text("About \(size(Int64(bytes)))\(over ? " before shrinking" : "")").font(.caption).foregroundStyle(.secondary) }
             }
         }
     }

@@ -129,11 +129,27 @@ impl From<Settings> for capture::Settings {
 pub struct Preset {
     pub name: String,
     pub settings: Settings,
+    pub workflow: Workflow,
     pub builtin: bool,
 }
 
+mirror_enum!(Output, platen_core::presets::Output, [Edit, Print, Pdf500, Receipt, IdCard]);
+
+/// What happens to a page after it's scanned.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct Workflow {
+    pub output: Output,
+    pub clean: bool,
+}
+
+impl From<Workflow> for platen_core::presets::Workflow {
+    fn from(w: Workflow) -> Self {
+        platen_core::presets::Workflow { output: w.output.into(), clean: w.clean }
+    }
+}
+
 pub fn presets(p: Vec<platen_core::presets::Preset>) -> Vec<Preset> {
-    p.into_iter().map(|p| Preset { name: p.name, settings: p.settings.into(), builtin: p.builtin }).collect()
+    p.into_iter().map(|p| Preset { name: p.name, settings: p.settings.into(), workflow: Workflow { output: p.workflow.output.into(), clean: p.workflow.clean }, builtin: p.builtin }).collect()
 }
 
 #[derive(Clone, uniffi::Record)]

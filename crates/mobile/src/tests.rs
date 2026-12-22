@@ -109,3 +109,23 @@ fn lays_out_card_sides_and_adds_the_sheet_as_one_step() {
     assert!(p.sheet_pdf(sheet, "ID card".into()).unwrap().ends_with("ID card.pdf"));
     p.close_session();
 }
+
+#[test]
+fn keeps_the_workflow_with_a_preset_and_the_usual_export_choices() {
+    let (p, root, _turn) = app();
+    scan(&p, &root, "workflow", 2);
+    let workflow = Workflow { output: Output::Pdf500, clean: true };
+    let saved = p.save_preset("Small".into(), workflow).unwrap();
+    assert_eq!(saved.last().unwrap().workflow, workflow);
+    p.delete_preset("Small".into());
+
+    let usual = p.export_opts();
+    let small = ExportOpts { color: false, share: true, print: false, images: false, cleanup: false, max_mb: Some(0.5) };
+    let sizes = p.estimate_export(small.clone(), "1".into()).unwrap();
+    assert!(sizes[0] == 0 && sizes[1] > 0 && sizes[2] == 0, "{sizes:?}");
+    assert!(p.estimate_export(small.clone(), "9".into()).is_err());
+    let out = p.export(small, "1".into(), false).unwrap();
+    assert_eq!(out.files.len(), 1);
+    assert_eq!((p.export_opts().color, p.export_opts().max_mb), (usual.color, usual.max_mb));
+    p.close_session();
+}

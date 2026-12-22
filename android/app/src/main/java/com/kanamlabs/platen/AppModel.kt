@@ -12,6 +12,7 @@ import com.kanamlabs.platen.core.Draft
 import com.kanamlabs.platen.core.Edit
 import com.kanamlabs.platen.core.ExportOpts
 import com.kanamlabs.platen.core.Mark
+import com.kanamlabs.platen.core.Output
 import com.kanamlabs.platen.core.Page
 import com.kanamlabs.platen.core.PageAction
 import com.kanamlabs.platen.core.PageResult
@@ -22,6 +23,7 @@ import com.kanamlabs.platen.core.SessionView
 import com.kanamlabs.platen.core.Settings
 import com.kanamlabs.platen.core.SheetFormat
 import com.kanamlabs.platen.core.TopHalf
+import com.kanamlabs.platen.core.Workflow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +33,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+
+data class ExportRequest(val pages: String, val compact: Boolean = false)
 
 data class SavedPrinter(val base: String, val model: String, val nickname: String? = null) {
     val label get() = nickname ?: model
@@ -59,6 +63,9 @@ data class AppState(
     val keepDays: Int = 0,
     val selection: Set<String>? = null,
     val sheet: SheetRequest? = null,
+    val workflow: Workflow = Workflow(Output.EDIT, false),
+    val exporting: ExportRequest? = null,
+    val toPrint: File? = null,
 ) {
     val chosen: List<Int> get() = session?.pages.orEmpty().indices.filter { selection?.contains(session!!.pages[it].file) == true }
     val chosenRange: String get() = chosen.joinToString(", ") { "${it + 1}" }
@@ -277,7 +284,38 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun rename(name: String) = work(null, { platen.renameSession(name) }, ::show)
 
-    fun scan(replace: Int? = null) = work("Scanning", { platen.scanPage(replace?.toUInt(), null) }, ::placed)
+    fun scan(replace: Int? = null) {
+        val output = _state.value.workflow.output
+        if (replace == null && output == Output.ID_CARD) return layOut(SheetRequest(SheetFormat.CARD))
+        if (replace == null && output == Output.RECEIPT) return scanTop()
+        work("Scanning", { platen.scanPage(replace?.toUInt(), null) }) { r -> if (replace == null) scanned(r) else placed(r) }
+    }
+
+    private fun scanned(r: PageResult) {
+        placed(r)
+        if (!_state.value.workflow.clean) return finish(r)
+        work("Cleaning up", { platen.editPage(r.index, Edit.Cleanup) }) { clean ->
+            placed(clean)
+            finish(clean)
+        }
+    }
+
+    private fun finish(r: PageResult) {
+        val page = "${r.index + 1u}"
+        when (_state.value.workflow.output) {
+            Output.PRINT -> print(page)
+            Output.PDF500 -> exporting(ExportRequest(page, compact = true))
+            else -> {}
+        }
+    }
+
+    fun print(pages: String) = work("Making a PDF", { File(platen.scanToPdf(pages)) }) { f -> _state.update { it.copy(toPrint = f) } }
+
+    fun printTaken() = _state.update { it.copy(toPrint = null) }
+
+    fun exporting(request: ExportRequest?) = _state.update { it.copy(exporting = request) }
+
+    fun setWorkflow(w: Workflow) = _state.update { it.copy(workflow = w) }
 
     fun importFiles(uris: List<Uri>) = work("Adding pages", { platen.importFiles(uris.map { saveFolder.copyToCache(it).path }, null) }, ::placed)
 
@@ -287,7 +325,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         val top = _state.value.top ?: return
         work("Scanning the bottom half and joining", { platen.scanBottom(top, null, null) }) { r ->
             _state.update { it.copy(top = null) }
-            placed(r)
+            scanned(r)
         }
     }
 
@@ -314,14 +352,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(settings = s) }
     }
 
-    fun savePreset(name: String) = work(null, { platen.savePreset(name) }) { p -> _state.update { it.copy(presets = p) } }
+    fun savePreset(name: String) = work(null, { platen.savePreset(name, _state.value.workflow) }) { p -> _state.update { it.copy(presets = p) } }
+
+    fun usePreset(p: Preset) {
+        setWorkflow(p.workflow)
+        setSettings(p.settings)
+    }
 
     fun deletePreset(name: String) = work(null, { platen.deletePreset(name) }) { p -> _state.update { it.copy(presets = p) } }
 
-    fun export(opts: ExportOpts, pages: String) {
+    fun export(opts: ExportOpts, pages: String, remember: Boolean = true) {
         val folder = _state.value.session?.name
         work("Exporting", {
-            val out = platen.export(opts, pages)
+            val out = platen.export(opts, pages, remember)
             out.files.forEach { saveFolder.save(File(it), folder) }
             out
         }) { out ->

@@ -155,6 +155,12 @@ fun AppRoot(model: AppModel, state: AppState, incoming: List<File>, onIncomingTa
         actualSize = actual
         tab = Tab.Print
     }
+    LaunchedEffect(state.toPrint) {
+        state.toPrint?.let {
+            print(it)
+            model.printTaken()
+        }
+    }
     state.sheet?.let { SheetLayoutScreen(model, state, it, onPrint = { f -> print(f, actual = true) }, onDismiss = { model.layOut(null) }) }
 
     val wide = isWide()
@@ -233,7 +239,7 @@ fun AppRoot(model: AppModel, state: AppState, incoming: List<File>, onIncomingTa
         ) { padding ->
             AnimatedContent(tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab") { t ->
                 when (t) {
-                    Tab.Scan -> ScanTab(model, state, padding, onPrint = { print(it) })
+                    Tab.Scan -> ScanTab(model, state, padding)
                     Tab.Copy -> CopyTab(model, state, padding)
                     Tab.Print -> PrintTab(model, state, padding, printFiles, actualSize, onFiles = { printFiles = it })
                     Tab.Files -> FilesTab(

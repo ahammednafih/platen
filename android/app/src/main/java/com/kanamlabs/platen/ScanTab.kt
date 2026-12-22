@@ -113,9 +113,13 @@ import androidx.compose.ui.unit.dp
 import com.kanamlabs.platen.core.ColorMode
 import com.kanamlabs.platen.core.ExportOpts
 import com.kanamlabs.platen.core.Fill
+import com.kanamlabs.platen.core.Output
 import com.kanamlabs.platen.core.Page
 import com.kanamlabs.platen.core.SheetFormat
 import com.kanamlabs.platen.core.SizeId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
@@ -147,8 +151,8 @@ fun ScanActions(model: AppModel, state: AppState) {
 }
 
 @Composable
-fun ScanTab(model: AppModel, state: AppState, padding: PaddingValues, onPrint: (File) -> Unit) {
-    if (state.session == null) StartPane(model, state, padding) else SessionPane(model, state, padding, onPrint)
+fun ScanTab(model: AppModel, state: AppState, padding: PaddingValues) {
+    if (state.session == null) StartPane(model, state, padding) else SessionPane(model, state, padding)
 }
 
 @Composable
@@ -232,14 +236,12 @@ private fun DraftRow(model: AppModel, name: String, pages: Int, modified: Long, 
 }
 
 @Composable
-private fun SessionPane(model: AppModel, state: AppState, padding: PaddingValues, onPrint: (File) -> Unit) {
+private fun SessionPane(model: AppModel, state: AppState, padding: PaddingValues) {
     val session = state.session ?: return
     val click = rememberClick()
     var viewing by remember { mutableStateOf<Int?>(null) }
     var tools by remember { mutableStateOf<Int?>(null) }
     var showSettings by remember { mutableStateOf(false) }
-    var exporting by remember { mutableStateOf<String?>(null) }
-    val print = { range: String -> model.work("Making a PDF", { File(model.platen.scanToPdf(range)) }, onPrint) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) model.importFiles(uris) }
 
     val pages: @Composable ColumnScope.() -> Unit = {
@@ -331,7 +333,7 @@ private fun SessionPane(model: AppModel, state: AppState, padding: PaddingValues
             }
         }
         val idle = state.busy == null && state.top == null
-        if (state.selection != null && state.busy == null) SelectionBar(model, state, onPrint = print, onExport = { exporting = it })
+        if (state.selection != null && state.busy == null) SelectionBar(model, state, onPrint = { model.print(it) }, onExport = { model.exporting(ExportRequest(it)) })
         else HorizontalFloatingToolbar(
             expanded = true,
             floatingActionButton = {
@@ -349,8 +351,8 @@ private fun SessionPane(model: AppModel, state: AppState, padding: PaddingValues
             ToolbarButton(R.drawable.ic_tune, "Scan settings") { showSettings = true }
             ToolbarButton(R.drawable.ic_long_page, "Scan a long page", enabled = idle && state.device != null) { model.scanTop() }
             ToolbarButton(R.drawable.ic_add_file, "Add a PDF or image", enabled = idle) { pick.launch(arrayOf("application/pdf", "image/jpeg", "image/png")) }
-            ToolbarButton(R.drawable.ic_export, "Export", enabled = session.pages.isNotEmpty()) { exporting = "" }
-            ToolbarButton(R.drawable.ic_print, "Print", enabled = session.pages.isNotEmpty() && idle) { print("") }
+            ToolbarButton(R.drawable.ic_export, "Export", enabled = session.pages.isNotEmpty()) { model.exporting(ExportRequest("")) }
+            ToolbarButton(R.drawable.ic_print, "Print", enabled = session.pages.isNotEmpty() && idle) { model.print("") }
         }
     }
     if (isTabletop()) {
@@ -371,7 +373,7 @@ private fun SessionPane(model: AppModel, state: AppState, padding: PaddingValues
         PageTools(model, session.pages[i], i, session.pages.size, onView = { tools = null; viewing = i }, onDismiss = { tools = null })
     }
     if (showSettings) ScanSettingsSheet(model, state, onDismiss = { showSettings = false })
-    exporting?.let { ExportSheet(model, it, onDismiss = { exporting = null }) }
+    state.exporting?.let { ExportSheet(model, it, onDismiss = { model.exporting(null) }) }
 }
 
 @Composable
@@ -383,6 +385,8 @@ private fun ToolbarButton(icon: Int, description: String, enabled: Boolean = tru
 private fun SettingsChips(state: AppState, onClick: () -> Unit) {
     val s = state.settings
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.workflow.output != Output.EDIT) AssistChip(onClick = onClick, label = { Text(outputLabel(state.workflow.output)) })
+        if (state.workflow.clean && state.workflow.output != Output.ID_CARD) AssistChip(onClick = onClick, label = { Text("Auto clean") })
         AssistChip(onClick = onClick, label = { Text("${s.dpi} dpi") })
         AssistChip(onClick = onClick, label = { Text(modeLabel(s.mode)) })
         AssistChip(onClick = onClick, label = { Text(sizeName(state, s.size)) })
@@ -430,6 +434,14 @@ private fun PageSheet(index: Int, p: Page, fresh: Boolean, dropHere: Boolean, pi
     }
 }
 
+private fun outputLabel(o: Output) = when (o) {
+    Output.EDIT -> "Add to draft"
+    Output.PRINT -> "Open page in Print"
+    Output.PDF500 -> "PDF under 500 KB"
+    Output.RECEIPT -> "Long receipt"
+    Output.ID_CARD -> "ID card copy"
+}
+
 fun modeLabel(m: ColorMode) = when (m) {
     ColorMode.COLOR -> "Colour"
     ColorMode.GRAY -> "Gray"
@@ -452,10 +464,11 @@ private fun ScanSettingsSheet(model: AppModel, state: AppState, onDismiss: () ->
             Labeled("Presets") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     state.presets.forEach { p ->
+                        val on = p.settings == s && p.workflow == state.workflow
                         if (p.builtin) {
-                            FilterChip(selected = p.settings == s, onClick = { tick(); model.setSettings(p.settings) }, label = { Text(p.name) })
+                            FilterChip(selected = on, onClick = { tick(); model.usePreset(p) }, label = { Text(p.name) })
                         } else {
-                            InputChip(selected = p.settings == s, onClick = { tick(); model.setSettings(p.settings) }, label = { Text(p.name) })
+                            InputChip(selected = on, onClick = { tick(); model.usePreset(p) }, label = { Text(p.name) })
                         }
                     }
                     AssistChip(onClick = { saving = true }, label = { Text("Save these settings…") })
@@ -466,6 +479,13 @@ private fun ScanSettingsSheet(model: AppModel, state: AppState, onDismiss: () ->
                         own.forEach { p -> TextButton(onClick = { model.deletePreset(p.name) }, shapes = ButtonDefaults.shapes()) { Text("Delete ${p.name}") } }
                     }
                 }
+            }
+            Labeled("After scanning") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Output.entries.forEach { o -> FilterChip(selected = state.workflow.output == o, onClick = { tick(); model.setWorkflow(state.workflow.copy(output = o)) }, label = { Text(outputLabel(o)) }) }
+                }
+                if (state.workflow.output == Output.ID_CARD) Text("Scans both sides in colour at 300 dpi. Review the A4 sheet before printing.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else Toggle("Auto clean new scans", state.workflow.clean) { model.setWorkflow(state.workflow.copy(clean = it)) }
             }
             Labeled("Resolution") {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -490,20 +510,32 @@ private fun ScanSettingsSheet(model: AppModel, state: AppState, onDismiss: () ->
 }
 
 @Composable
-private fun ExportSheet(model: AppModel, initial: String, onDismiss: () -> Unit) {
-    val saved = remember { model.platen.exportOpts() }
+private fun ExportSheet(model: AppModel, request: ExportRequest, onDismiss: () -> Unit) {
+    val saved = remember { if (request.compact) ExportOpts(false, true, false, false, false, 0.5f) else model.platen.exportOpts() }
     var opts by remember { mutableStateOf(saved) }
     var limit by remember { mutableStateOf(saved.maxMb?.toString() ?: "") }
-    var pages by remember { mutableStateOf(initial) }
+    var pages by remember { mutableStateOf(request.pages) }
     val partial = pages.isNotBlank()
+    var sizes by remember { mutableStateOf<List<ULong>>(emptyList()) }
+    LaunchedEffect(opts, pages) {
+        sizes = emptyList()
+        if (!opts.color && !opts.share && !opts.print) return@LaunchedEffect
+        delay(450)
+        sizes = withContext(Dispatchers.IO) { runCatching { model.platen.estimateExport(opts, pages) }.getOrDefault(emptyList()) }
+    }
+    val detail = { text: String, slot: Int ->
+        val bytes = sizes.getOrElse(slot) { 0u }.toLong()
+        val over = limit.toFloatOrNull()?.let { bytes > it * 1_000_000 } == true
+        if (bytes == 0L) text else "$text. About ${size(bytes)}${if (over) " before shrinking" else ""}"
+    }
     Sheet(onDismiss) {
         run {
             Text("Export", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
             Text("Saves to ${model.saveFolder.label}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Section {
-                Check("Colour PDF", "Full quality, as scanned", opts.color) { opts = opts.copy(color = it) }
-                Check("Share-size PDF", "Smaller, for email and messages", opts.share) { opts = opts.copy(share = it) }
-                Check("Print-ready PDF", "Clean black on white", opts.print) { opts = opts.copy(print = it) }
+                Check("Colour PDF", detail("Full quality, as scanned", 0), opts.color) { opts = opts.copy(color = it) }
+                Check("Share-size PDF", detail("Smaller, for email and messages", 1), opts.share) { opts = opts.copy(share = it) }
+                Check("Print-ready PDF", detail("Clean black on white", 2), opts.print) { opts = opts.copy(print = it) }
                 Check("Images", "One JPEG or PNG per page", opts.images) { opts = opts.copy(images = it) }
             }
             OutlinedTextField(
@@ -527,7 +559,7 @@ private fun ExportSheet(model: AppModel, initial: String, onDismiss: () -> Unit)
             Spacer(Modifier.height(4.dp))
             Button(
                 onClick = {
-                    model.export(ExportOpts(opts.color, opts.share, opts.print, opts.images, opts.cleanup && !partial, limit.toFloatOrNull()), pages)
+                    model.export(ExportOpts(opts.color, opts.share, opts.print, opts.images, opts.cleanup && !partial, limit.toFloatOrNull()), pages, remember = !request.compact)
                     onDismiss()
                 },
                 enabled = opts.color || opts.share || opts.print || opts.images,
