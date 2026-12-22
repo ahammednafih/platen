@@ -11,6 +11,7 @@
   import ScanScreen from "./lib/ScanScreen.svelte";
   import ScanSettings from "./lib/ScanSettings.svelte";
   import Shortcuts from "./lib/Shortcuts.svelte";
+  import Modal from "./lib/Modal.svelte";
   import Start from "./lib/Start.svelte";
   import { Popover, PopoverContent, PopoverTrigger } from "@ui-sdk/svelte/popover";
   import { Radio, RadioGroup } from "@ui-sdk/svelte/radio";
@@ -21,6 +22,8 @@
   let connected = $state(false);
   let session = $state<SessionView | null>(null);
   let exporting = $state(false);
+  let ending = $state(false);
+  let printing: ReturnType<typeof PrintScreen>;
   let workflow = $state<Workflow>({ clean: false, output: "Edit" });
   let compactPdf = $state(false);
   let exportRange = $state("");
@@ -38,6 +41,7 @@
 
   // The device waits for this Mac after a press, so open a session and go to Scan right away.
   onMount(() => {
+    api.resumeTemporary().then(s => { if (s && !session) session = s; }).catch(() => {});
     const un = listen<{ seq: number }>("button-press", async (e) => {
       if (exporting || locked || covered()) return;
       view = "scan";
@@ -84,9 +88,16 @@
     ["library", "Saved scans", "4"],
   ];
 
-  async function close() {
-    await api.closeSession();
+  function ended() {
+    if (session?.temporary) printing.discardUnder(session.dir.slice(0, session.dir.lastIndexOf("/") + 1));
     session = null;
+    ending = false;
+  }
+
+  async function close() {
+    if (session?.temporary && !ending) { ending = true; return; }
+    await api.closeSession();
+    ended();
   }
 
   function onkey(e: KeyboardEvent) {
@@ -140,7 +151,7 @@
 
   <main>
     <div class="print" hidden={view !== "print"}>
-      <PrintScreen bind:locked={printLocked} active={view === "print"} {connected} {deviceKey} incoming={toPrint} {actual} onreceived={() => { toPrint = null; actual = false; }} />
+      <PrintScreen bind:this={printing} bind:locked={printLocked} active={view === "print"} {connected} {deviceKey} incoming={toPrint} {actual} onreceived={() => { toPrint = null; actual = false; }} />
     </div>
     {#if view === "library"}
       <Library bind:working onedit={s => { session = s; view = "scan"; }} onprint={(p) => { toPrint = [p]; view = "print"; }} />
@@ -163,6 +174,16 @@
   </main>
 </div>
 
+{#if ending}
+  <Modal label="End temporary scan" onclose={() => ending = false}>
+    <div class="card end">
+      <h2>End temporary scan?</h2>
+      <p>This removes all working pages, previews and undo history for this scan. Exported files are kept.</p>
+      <div><button onclick={() => ending = false}>Cancel</button> <button class="danger" onclick={close}>End scan</button></div>
+    </div>
+  </Modal>
+{/if}
+
 {#if help}
   <Shortcuts onclose={() => (help = false)} />
 {/if}
@@ -171,11 +192,13 @@
   <ExportDialog
     pages={session.pages.length} {compactPdf} initialRange={exportRange}
     onclose={() => (exporting = false)}
-    onended={() => { exporting = false; session = null; }}
+    onended={() => { exporting = false; ended(); }}
   />
 {/if}
 
 <style>
+  .end { width: min(420px, 90vw); padding: 18px; display: grid; gap: 14px; }
+  .end div { text-align: right; }
   .shell { display: grid; grid-template-columns: 220px 1fr; height: 100%; }
   .side { background: var(--side); border-right: 1px solid var(--line); padding: 10px 8px 12px; display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow: auto; }
   .brand { font-weight: 600; padding: 4px 8px; min-height: 28px; display: flex; align-items: center; gap: 8px; letter-spacing: -0.01em; }

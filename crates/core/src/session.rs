@@ -211,6 +211,9 @@ impl Session {
         }
         if o.cleanup {
             let _ = std::fs::remove_dir_all(self.dir.join("raw"));
+            let _ = std::fs::remove_dir_all(self.dir.join("thumbs"));
+            let _ = std::fs::remove_dir_all(self.dir.join("text"));
+            let _ = std::fs::remove_dir_all(self.dir.join("ocr"));
             let _ = std::fs::remove_dir_all(self.dir.join("pages"));
             let _ = std::fs::remove_file(self.dir.join("session.json"));
         }

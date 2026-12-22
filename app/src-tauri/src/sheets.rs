@@ -65,13 +65,14 @@ pub async fn add_layout(st: State<'_, AppState>, layout: Layout, at: Option<usiz
 #[tauri::command]
 pub async fn layout_pdf(app: tauri::AppHandle, st: State<'_, AppState>, layout: Layout, save: bool) -> Res<Option<PathBuf>> {
     let layout = checked(&st, layout)?;
-    let print_dir = platen_core::device::cache_dir().join("print").join(Session::new_stem());
+    let print_dir = st.print_dir();
     let out = blocking(move || {
         let path = if save {
             let Some(file) = app.dialog().file().add_filter("PDF", &["pdf"]).set_file_name("Sheet.pdf").blocking_save_file() else {
                 return Ok(None);
             };
             let path = file.into_path()?;
+            anyhow::ensure!(!path.starts_with(crate::temporary::root()), "Save outside the temporary folder");
             anyhow::ensure!(path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")), "Save the sheet as a PDF");
             path
         } else {

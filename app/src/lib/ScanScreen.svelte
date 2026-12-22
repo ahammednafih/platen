@@ -360,7 +360,7 @@
 
 <div class="screen" class:dropping role="region" aria-label="Scan" ondragover={filesOver} ondragleave={filesLeave} ondrop={filesDrop}>
   <header class="topbar">
-    <button class="ghost crumb" onclick={onclose} disabled={!!busy} title="Back to drafts (keeps this one)">Scan</button>
+    <button class="ghost crumb" onclick={onclose} disabled={!!busy} title={session.temporary ? "End this temporary scan" : "Back to drafts (keeps this one)"}>{session.temporary ? "End temporary scan" : "Scan"}</button>
     <span class="faint">/</span>
     {#if renaming}
       <!-- svelte-ignore a11y_autofocus -->

@@ -6,6 +6,7 @@
   let { onopen }: { onopen: (s: SessionView) => void } = $props();
 
   let drafts = $state<Draft[]>([]);
+  let temporary = $state(false);
   let name = $state("");
   let error = $state("");
   let confirming = $state<string[]>([]);
@@ -28,12 +29,12 @@
     finally { deleting = false; confirming = []; }
   }
 
-  async function open(n?: string) {
+  async function open(n?: string, ephemeral = false) {
     error = "";
     if (opening) return;
     opening = true;
     try {
-      onopen(await api.openSession(n));
+      onopen(await api.openSession(n, ephemeral));
     } catch (e) {
       error = String(e);
     } finally { opening = false; }
@@ -54,11 +55,12 @@
   <div class="new">
     <span class="tile" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"><path d="M3.5 2.5h6l3 3v8h-9z M9.5 2.5v3h3 M1.5 9h13" /></svg></span>
     <h2>New scan</h2>
-    <p class="muted">Pages are saved as you go, so you can close the app and come back to a draft.</p>
-    <form onsubmit={(e) => { e.preventDefault(); open(name); }}>
+    <p class="muted">{temporary ? "Closing this scan or quitting removes its working files. Exports are kept." : "Pages are saved as you go, so you can close the app and come back to a draft."}</p>
+    <form onsubmit={(e) => { e.preventDefault(); open(name, temporary); }}>
       <input type="text" aria-label="Scan name" placeholder="Name (optional, e.g. passport-renewal)" bind:value={name} />
       <button class="primary" disabled={opening}>{opening ? "Opening…" : "Start"}</button>
     </form>
+    <label class="check"><input type="checkbox" bind:checked={temporary} /> Temporary scan</label>
     {#if error}<p role="alert" class="error">{error}</p>{/if}
   </div>
 

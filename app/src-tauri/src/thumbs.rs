@@ -15,7 +15,7 @@ pub fn serve<R: Runtime>(ctx: UriSchemeContext<'_, R>, req: Request<Vec<u8>>, re
             thumbnail(&src, w).ok()
         });
         responder.respond(match res {
-            Some(bytes) => Response::builder().header("Content-Type", "image/jpeg").body(bytes).unwrap(),
+            Some(bytes) => Response::builder().header("Content-Type", "image/jpeg").header("Cache-Control", "no-store").body(bytes).unwrap(),
             None => Response::builder().status(StatusCode::NOT_FOUND).body(Vec::new()).unwrap(),
         });
     });
@@ -51,7 +51,7 @@ pub fn serve_file<R: Runtime>(ctx: UriSchemeContext<'_, R>, req: Request<Vec<u8>
             Some(bytes)
         });
         responder.respond(match res {
-            Some(bytes) => Response::builder().header("Content-Type", "image/jpeg").body(bytes).unwrap(),
+            Some(bytes) => Response::builder().header("Content-Type", "image/jpeg").header("Cache-Control", "no-store").body(bytes).unwrap(),
             None => Response::builder().status(StatusCode::NOT_FOUND).body(Vec::new()).unwrap(),
         });
     });
@@ -60,6 +60,7 @@ pub fn serve_file<R: Runtime>(ctx: UriSchemeContext<'_, R>, req: Request<Vec<u8>
 /// `<cache>/scan/previews/<hash>.jpg`; a changed file gets a new name, so stale entries are never served.
 pub(crate) fn cache_path(path: &Path, page: usize, w: u32) -> Option<PathBuf> {
     use std::hash::{Hash, Hasher};
+    if path.starts_with(crate::temporary::root()) { return None; }
     let meta = std::fs::metadata(path).ok()?;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (path, meta.len(), meta.modified().ok(), page, w).hash(&mut h);
@@ -72,7 +73,8 @@ pub fn allowed(st: &AppState, path: &Path) -> Option<PathBuf> {
     let root = platen_core::device::default_root().canonicalize().ok();
     let inside = root.is_some_and(|r| real.starts_with(r));
     let picked = st.picked.lock().unwrap().iter().any(|p| p.canonicalize().ok().as_ref() == Some(&real));
-    (inside || picked).then_some(real)
+    let private = st.temporary_dir().and_then(|d| d.canonicalize().ok()).is_some_and(|dir| real.starts_with(dir));
+    (inside || picked || private).then_some(real)
 }
 
 fn query(q: &str) -> Vec<(String, String)> {
@@ -136,7 +138,7 @@ fn thumbnail(src: &Path, w: u32) -> anyhow::Result<Vec<u8>> {
     let h = (img.height() as u64 * w as u64 / img.width().max(1) as u64) as u32;
     let small = image::imageops::thumbnail(&img, w.min(img.width()), h.min(img.height()).max(1));
     let bytes = session::encode_rgb(&small, 80)?;
-    std::fs::create_dir_all(&cache_dir)?;
+    if !cache_dir.exists() { let _ = std::fs::create_dir(&cache_dir); }
     std::fs::write(&cached, &bytes)?;
     Ok(bytes)
 }

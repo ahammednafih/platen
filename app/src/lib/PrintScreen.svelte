@@ -250,6 +250,20 @@
     onreceived();
   });
 
+  export function discardUnder(dir: string) {
+    if (!files.some(f => f.startsWith(dir))) return;
+    files = files.filter(f => !f.startsWith(dir));
+    previews.concat(sheetPreviews).forEach(url => { if (url) URL.revokeObjectURL(url); });
+    previews = [];
+    sheetPreviews = [];
+    sel = [];
+    sheetFile = "";
+    ranges = "";
+    plan = null;
+    log = null;
+    planError = "";
+  }
+
   function add(paths: string[]) {
     const ok = paths.filter((p) => printable.includes(p.split(".").pop()?.toLowerCase() ?? ""));
     files = [...files, ...ok.filter((p) => !files.includes(p))];

@@ -16,7 +16,7 @@ export interface Workflow { output: "Edit" | "Print" | "Pdf500" | "Receipt" | "I
 export interface Preset { workflow: Workflow; name: string; settings: Settings; builtin: boolean }
 export interface Caps { resolutions: number[]; modes: ColorMode[]; sizes: Size[] }
 export interface Page { file: string; kind: Kind; dpi: number; w: number; h: number; secs: number; color?: string | null }
-export interface SessionView { name: string; dir: string; pages: Page[]; can_undo?: boolean; can_redo?: boolean }
+export interface SessionView { temporary: boolean; name: string; dir: string; pages: Page[]; can_undo?: boolean; can_redo?: boolean }
 export interface PageResult { session: SessionView; index: number; note: string }
 export interface TopHalf { path: string; stem: string; secs: number }
 export interface Device { name: string; host: string }
@@ -76,7 +76,8 @@ export const api = {
   status: () => invoke<DeviceStatus>("status"),
   capabilities: () => invoke<Caps>("capabilities"),
   drafts: () => invoke<Draft[]>("drafts"),
-  openSession: (name?: string) => invoke<SessionView>("open_session", { name }),
+  openSession: (name?: string, temporary = false) => invoke<SessionView>("open_session", { name, temporary }),
+  resumeTemporary: () => invoke<SessionView | null>("resume_temporary"),
   renameSession: (name: string) => invoke<SessionView>("rename_session", { name }),
   closeSession: () => invoke<void>("close_session"),
   getSettings: () => invoke<Settings>("get_settings"),

@@ -5,6 +5,7 @@ mod dock;
 mod files;
 mod printing;
 mod sheets;
+mod temporary;
 mod thumbs;
 
 use platen_core::capture::Settings;
@@ -18,6 +19,7 @@ pub struct AppState {
     scanner: Mutex<Option<Scanner>>,
     session: Mutex<Option<Session>>,
     settings: Mutex<Settings>,
+    temporary: Mutex<Option<temporary::Temporary>>,
     /// Files outside the scans folder the user picked (e.g. a PDF to shrink) and may preview.
     picked: Mutex<HashSet<PathBuf>>,
     /// Scratch folder for the copy in progress.
@@ -37,7 +39,9 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 pub fn run() {
+    temporary::recover(&temporary::root());
     let state = AppState {
+        temporary: Mutex::new(None),
         scanner: Mutex::new(None),
         session: Mutex::new(None),
         settings: Mutex::new(platen_core::presets::last()),
@@ -70,6 +74,7 @@ pub fn run() {
             commands::drafts,
             commands::open_session,
             commands::close_session,
+            commands::resume_temporary,
             commands::rename_session,
             commands::get_settings,
             commands::set_settings,
@@ -136,6 +141,12 @@ pub fn run() {
             button::scan_button,
             commands::page_text,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running the app");
+        .build(tauri::generate_context!())
+        .expect("error building the app")
+        .run(|app, event| {
+            use tauri::Manager;
+            if let tauri::RunEvent::Exit = event {
+                app.state::<AppState>().end_temporary();
+            }
+        });
 }
