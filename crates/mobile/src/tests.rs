@@ -1,4 +1,5 @@
 use super::*;
+use platen_core::ipp;
 use std::sync::{MutexGuard, OnceLock};
 
 struct NoPdf;
@@ -145,4 +146,18 @@ fn edits_saved_files_as_a_new_draft_and_leaves_them_alone() {
     assert!(p.edit_files(vec!["/missing.png".into()], "saved".into()).is_err());
     assert!(!p.drafts().iter().any(|d| d.name == "saved_copy"));
     p.close_session();
+}
+
+#[test]
+fn remembers_print_options_for_each_printer() {
+    let (_p, _root, _turn) = app();
+    let opts = ipp::PrintOpts { copies: 3, color: false, media: "na_letter_8.5x11in".into(), scaling: "fit".into(), quality: ipp::Quality::High, media_type: None, borderless: false };
+    let mut d = printjob::Defaults { opts, clean: true };
+    d.save("10.0.0.5:80").unwrap();
+    d.clean = false;
+    d.save("10.0.0.6:80").unwrap();
+    let first: PrintDefaults = printjob::Defaults::load("10.0.0.5:80").unwrap().into();
+    assert!(first.clean && !first.color && first.media == "na_letter_8.5x11in");
+    assert!(!printjob::Defaults::load("10.0.0.6:80").unwrap().clean);
+    assert!(printjob::Defaults::load("10.0.0.7:80").is_none());
 }

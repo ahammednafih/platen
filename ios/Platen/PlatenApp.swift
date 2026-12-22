@@ -43,7 +43,7 @@ struct RootView: View {
         .overlay(alignment: .bottom) {
             if let m = model.message {
                 Toast(text: m)
-                    .padding(.bottom, model.tab == .scan && model.session != nil ? 170 : 96)
+                    .padding(.bottom, model.tab == .print && model.printLocked ? 340 : model.tab == .scan && model.session != nil ? 170 : 96)
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                     .onTapGesture { model.message = nil }
                     .task(id: m) {

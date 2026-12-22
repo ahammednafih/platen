@@ -565,6 +565,21 @@ impl From<PrintJob> for printjob::PrintJob {
 }
 
 #[derive(uniffi::Record)]
+pub struct PrintDefaults {
+    pub color: bool,
+    pub clean: bool,
+    pub media: String,
+    pub media_type: Option<String>,
+    pub quality: Quality,
+}
+
+impl From<printjob::Defaults> for PrintDefaults {
+    fn from(d: printjob::Defaults) -> Self {
+        PrintDefaults { color: d.opts.color, clean: d.clean, media: d.opts.media, media_type: d.opts.media_type, quality: d.opts.quality.into() }
+    }
+}
+
+#[derive(uniffi::Record)]
 pub struct Plan {
     pub pages: u32,
     pub picked: u32,

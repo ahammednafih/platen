@@ -43,6 +43,32 @@ fn has_colour(img: &image::RgbImage) -> bool {
     tinted * 1000 > total
 }
 
+/// The options last used on one printer.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Defaults {
+    #[serde(flatten)]
+    pub opts: PrintOpts,
+    #[serde(default)]
+    pub clean: bool,
+}
+
+impl Defaults {
+    fn path(host: &str) -> PathBuf {
+        let id = host.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+        crate::device::config_dir().join(format!("print-{id}.json"))
+    }
+
+    pub fn load(host: &str) -> Option<Self> {
+        serde_json::from_slice(&std::fs::read(Self::path(host)).ok()?).ok()
+    }
+
+    pub fn save(&self, host: &str) -> Result<()> {
+        let path = Self::path(host);
+        std::fs::create_dir_all(path.parent().context("no settings folder")?)?;
+        Ok(std::fs::write(path, serde_json::to_vec(self)?)?)
+    }
+}
+
 /// What a job will print, before sending it.
 #[derive(Debug, Serialize)]
 pub struct Plan {
@@ -80,6 +106,10 @@ fn sequence(len: usize, copies: u32, collate: bool, skip: usize) -> Vec<(usize, 
 }
 
 impl PrintJob {
+    pub fn defaults(&self) -> Defaults {
+        Defaults { opts: self.opts.clone(), clean: self.clean }
+    }
+
     pub fn paper(&self) -> Paper {
         Paper::from_media(&self.opts.media).unwrap_or(Paper::A4)
     }

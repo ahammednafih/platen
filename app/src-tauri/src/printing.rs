@@ -4,7 +4,7 @@ use crate::{AppState, Res, err};
 use platen_core::capture::TopHalf;
 use platen_core::copy::{self, Area};
 use platen_core::ipp::{PrintCaps, Printer};
-use platen_core::printjob::{Plan, PrintJob};
+use platen_core::printjob::{Defaults, Plan, PrintJob};
 use serde::Serialize;
 use std::path::PathBuf;
 use tauri::ipc::Response;
@@ -66,15 +66,9 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn defaults_path(host: &str) -> PathBuf {
-    let id = host.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
-    platen_core::device::config_dir().join(format!("print-{id}.json"))
-}
-
 #[tauri::command]
-pub fn print_defaults(st: State<'_, AppState>) -> Res<Option<serde_json::Value>> {
-    let path = defaults_path(scanner(&st)?.host());
-    Ok(std::fs::read(path).ok().and_then(|data| serde_json::from_slice(&data).ok()))
+pub fn print_defaults(st: State<'_, AppState>) -> Res<Option<Defaults>> {
+    Ok(Defaults::load(scanner(&st)?.host()))
 }
 
 #[tauri::command]
@@ -105,16 +99,13 @@ pub async fn print_preview(job: PrintJob, slot: usize, dpi: Option<u32>) -> Res<
 #[tauri::command]
 pub async fn print(app: AppHandle, st: State<'_, AppState>, job: PrintJob, skip: Option<usize>) -> Res<usize> {
     let p = printer(&st)?;
-    let defaults = defaults_path(scanner(&st)?.host());
+    let host = scanner(&st)?.host().to_string();
     let stop = start(&st);
     let res = blocking(move || {
         let jobs = job.run_from(&p, "scan", &stop, skip.unwrap_or(0), |done, total| {
             let _ = app.emit("print-progress", Progress { done, total });
         })?;
-        let mut prefs = serde_json::json!(job.opts);
-        prefs["clean"] = job.clean.into();
-        let _ = std::fs::create_dir_all(platen_core::device::config_dir());
-        let _ = std::fs::write(defaults, prefs.to_string());
+        let _ = job.defaults().save(&host);
         Ok(jobs.len())
     })
     .await;

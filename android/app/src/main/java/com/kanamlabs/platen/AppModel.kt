@@ -67,6 +67,7 @@ data class AppState(
     val exporting: ExportRequest? = null,
     val toPrint: File? = null,
 ) {
+    val offline get() = status?.let { it.scanner == "Offline" && it.printer == null } == true
     val chosen: List<Int> get() = session?.pages.orEmpty().indices.filter { selection?.contains(session!!.pages[it].file) == true }
     val chosenRange: String get() = chosen.joinToString(", ") { "${it + 1}" }
 }
@@ -76,7 +77,6 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     val platen = platenApp.platen
     val saveFolder = platenApp.saveFolder
     val secrets = platenApp.secrets
-    val scansDir = File(app.filesDir, "scans")
     private val prefs = app.getSharedPreferences("platen", Context.MODE_PRIVATE)
     private val _state = MutableStateFlow(
         AppState(
@@ -88,6 +88,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         ),
     )
     val state: StateFlow<AppState> = _state
+    val printing = PrintState()
     val outcomes = MutableSharedFlow<Boolean>(extraBufferCapacity = 4)
 
     fun setAccent(a: Accent) {
@@ -322,7 +323,13 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun print(pages: String) = work("Making a PDF", { File(platen.scanToPdf(pages)) }) { f -> _state.update { it.copy(toPrint = f) } }
+    /// False, with a message, while a print is running or waiting for its backs or to resume.
+    fun readyToPrint(): Boolean {
+        if (printing.locked) say("Finish or cancel the current print first.")
+        return !printing.locked
+    }
+
+    fun print(pages: String) = if (!readyToPrint()) Unit else work("Making a PDF", { File(platen.scanToPdf(pages)) }) { f -> _state.update { it.copy(toPrint = f) } }
 
     fun printTaken() = _state.update { it.copy(toPrint = null) }
 

@@ -12,6 +12,38 @@ private struct SrcPage: Hashable {
     let index: Int
 }
 
+private struct Backs {
+    let job: PrintJob
+    let count: Int
+    let base: String?
+}
+
+private struct Recovery {
+    let job: PrintJob
+    let label: String
+    let count: Int
+    let accepted: Int
+    let base: String?
+}
+
+private final class Accepted: PrintProgress, @unchecked Sendable {
+    private let lock = NSLock()
+    private var sheets: Int
+    private let report: @Sendable (Int, Int) -> Void
+
+    init(from skip: Int, _ report: @escaping @Sendable (Int, Int) -> Void) {
+        sheets = skip
+        self.report = report
+    }
+
+    var count: Int { lock.withLock { sheets } }
+
+    func progress(done: UInt32, total: UInt32) {
+        lock.withLock { sheets = Int(done) }
+        report(Int(done), Int(total))
+    }
+}
+
 struct PrintTab: View {
     @Environment(AppModel.self) private var model
     @State private var pages: [SrcPage] = []
@@ -36,7 +68,12 @@ struct PrintTab: View {
     @State private var plan: Plan?
     @State private var sheets: [UIImage?] = []
     @State private var busy: String?
-    @State private var flip = false
+    @State private var backs: Backs?
+    @State private var recovery: Recovery?
+    @State private var resumeAt = 1
+    @State private var planning = false
+    @State private var planError: String?
+    @State private var defaultsFor: String?
     @State private var log: String?
     @State private var picking = false
     @State private var photos: [PhotosPickerItem] = []
@@ -55,7 +92,8 @@ struct PrintTab: View {
         }
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 20, matching: .images)
         .onChange(of: photos) { loadPhotos() }
-        .onAppear { if let d = model.printCaps?.mediaDefault, media == "iso_a4_210x297mm" { media = d } }
+        .task(id: "\(model.current ?? "") \(model.printCaps != nil)") { await applyDefaults() }
+        .onChange(of: busy != nil || backs != nil || recovery != nil) { _, locked in model.printLocked = locked }
         .onChange(of: files, initial: true) { matchScale() }
         .task(id: files) { await loadPages() }
         .task(id: planKey) { await updatePlan() }
@@ -72,12 +110,6 @@ struct PrintTab: View {
         }
         .sheet(item: Binding(get: { cropping.map(CropTarget.init) }, set: { cropping = $0?.url })) { t in
             ImageCropView(file: t.url) { out in model.printFiles = files.map { $0 == t.url ? out : $0 } }
-        }
-        .alert("Flip the stack", isPresented: $flip) {
-            Button("Skip", role: .cancel) {}
-            Button("Print backs") { send(job(.even, reverse: !reverse), "Printing backs") }
-        } message: {
-            Text("Take the printed sheets, turn the stack over without changing its order, and put it back in the tray.")
         }
     }
 
@@ -199,33 +231,40 @@ struct PrintTab: View {
                         HStack(spacing: 12) {
                             ForEach(Array(sheets.enumerated()), id: \.offset) { i, img in
                                 Button { viewingSheet = i } label: {
-                                    Paper {
-                                        if let img { Image(uiImage: img).resizable().aspectRatio(contentMode: .fit) } else { Color.white }
+                                    VStack(spacing: 6) {
+                                        Paper {
+                                            if let img { Image(uiImage: img).resizable().aspectRatio(contentMode: .fit) } else { Color.white }
+                                        }
+                                        .frame(width: 80, height: 113)
+                                        Text(caption(i, plan)).font(.caption).foregroundStyle(.secondary)
                                     }
-                                    .frame(width: 80, height: 113)
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel("View sheet \(i + 1)")
+                                .accessibilityLabel("View \(caption(i, plan))")
                             }
                         }
                         .padding(.vertical, 6)
                     }
                 } header: {
-                    Text("\(plural(plan.order.count, "sheet"))\(copies > 1 ? ", \(copies) copies" : "")")
+                    Text("\(plural(sheetsOut, "sheet"))\(duplex ? ", both sides" : "")\(copies > 1 ? ", \(copies) copies" : "")")
                 } footer: {
                     Text("Tap one to see it bigger")
                 }
             }
-            Section("Layout") {
+            Section {
                 Picker("Pages per sheet", selection: $nup) {
                     ForEach([1, 2, 4, 6, 9, 16], id: \.self) { Text("\($0)").tag($0) }
                 }
-                ScaleSection(mode: $scaleMode, percent: $percent)
+                ScaleSection(mode: $scaleMode, percent: $percent, nup: nup)
                 Toggle("Reverse order", isOn: $reverse)
-                Toggle("Two-sided by hand", isOn: $twoSided)
+                Toggle("Two-sided by hand", isOn: $twoSided).disabled(plan?.sheets == 1)
+            } header: {
+                Text("Layout")
+            } footer: {
+                if let note = layoutNote { Text(note).foregroundStyle(wrongPaper ? Color.red : .secondary) }
             }
             Section("Copies and colour") {
-                Stepper("Copies: \(copies)", value: $copies, in: 1...99)
+                Stepper("Copies: \(copies)", value: $copies, in: 1...maxCopies)
                 Toggle("Whole sets (1 2 3, 1 2 3)", isOn: $collate).disabled(copies < 2)
                 Picker("Colour", selection: $tone) {
                     ForEach(Tone.allCases) { Text($0.rawValue).tag($0) }
@@ -236,7 +275,8 @@ struct PrintTab: View {
                 PaperSection(caps: model.printCaps, media: $media, quality: $quality, mediaType: $mediaType)
                 if model.printCaps?.borderless == true { Toggle("Borderless (to the edges of the paper)", isOn: $borderless) }
             }
-            if let log { Section { Text(log).foregroundStyle(.secondary).onAppear { announce(log) } } }
+            if let planError { Section { Text(planError).foregroundStyle(.red) } }
+            if let log, recovery == nil, backs == nil { Section { Text(log).foregroundStyle(.secondary).onAppear { announce(log) } } }
         }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) { printBar.padding(.horizontal, 16).padding(.bottom, 8) }
@@ -252,28 +292,108 @@ struct PrintTab: View {
                 }
                 .fontWeight(.semibold)
             }
+        } else if let r = recovery {
+            card("\(r.label) stopped", "\(log.map { $0 + "\n" } ?? "")\(r.accepted) of \(plural(r.count, "sheet")) accepted so far. Check what came out before resuming. Count from the start of this pass, including all copies.", cancel: { recovery = nil }) {
+                Stepper("Resume at sheet \(resumeAt)", value: $resumeAt, in: 1...max(1, r.count))
+            } action: {
+                Button("Resume") { send(r.job, r.label, count: r.count, skip: resumeAt - 1) }
+                    .prominent()
+                    .disabled(!online || r.base != model.current)
+            }
+        } else if let b = backs {
+            card("Fronts accepted", "Wait for all sheets to finish. Put the printed stack back in the paper tray, blank side up as the printer feeds it, top edge first.", cancel: { backs = nil }) {
+                EmptyView()
+            } action: {
+                Button("Print backs") { send(b.job, "Printing backs", count: b.count) }
+                    .prominent()
+                    .disabled(!online || b.base != model.current)
+            }
         } else {
             Button {
-                if twoSided { send(job(.odd), "Printing fronts") { flip = true } } else { send(job(), "Printing") }
+                guard let plan else { return }
+                send(job(duplex ? .odd : .all), duplex ? "Printing fronts" : "Printing", count: (duplex ? (Int(plan.sheets) + 1) / 2 : Int(plan.sheets)) * copies)
             } label: {
-                Label(twoSided ? "Print fronts" : copies > 1 ? "Print \(copies) copies" : "Print", systemImage: "printer")
+                Label(duplex ? "Print fronts" : copies > 1 ? "Print \(copies) copies" : "Print", systemImage: "printer")
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 36)
             }
             .prominent(glass: true)
             .controlSize(.large)
-            .disabled(model.device == nil || plan == nil || !sel.contains(true))
+            .disabled(!online || planning || plan == nil || wrongPaper || !sel.contains(true))
         }
+    }
+
+    private func card(_ title: String, _ text: String, cancel: @escaping () -> Void, @ViewBuilder extra: () -> some View, @ViewBuilder action: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.headline)
+            Text(text).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            extra()
+            HStack {
+                Button("Cancel", action: cancel)
+                Spacer()
+                action()
+            }
+        }
+        .padding(16)
+        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+    }
+
+    private var online: Bool { model.device != nil && !model.offline }
+    private var duplex: Bool { twoSided && (plan?.sheets ?? 0) > 1 }
+    private var maxCopies: Int { max(1, model.printCaps.map { Int($0.maxCopies) } ?? 99) }
+    private var sheetsOut: Int {
+        let sides = Int(plan?.sheets ?? 0)
+        return (duplex ? (sides + 1) / 2 : sides) * copies
+    }
+
+    private var wrongPaper: Bool {
+        guard sized != nil, scaleMode == .actual, nup == 1, let (w, h) = paperSize(media) else { return false }
+        return w < 209.9 || h < 296.9
+    }
+
+    private var layoutNote: String? {
+        if wrongPaper { return "This sheet needs A4 or larger at actual size. Choose larger paper or Fit to sheet." }
+        if borderless && model.printCaps?.borderless == true { return "Borderless printing enlarges the page and trims its edges." }
+        if nup == 1 && scaleMode != .fit { return "At this size, content near the edges may be cut off." }
+        if plan?.sheets == 1 { return "Everything fits on one side." }
+        return nil
+    }
+
+    private func caption(_ i: Int, _ plan: Plan) -> String {
+        guard duplex, let side = plan.order[i] else { return "Sheet \(i + 1)" }
+        return "Sheet \(side / 2 + 1), \(side % 2 == 0 ? "front" : "back")"
+    }
+
+    /// Starts from what was last used on this printer, then keeps to what it offers.
+    private func applyDefaults() async {
+        guard let caps = model.printCaps else { return }
+        if defaultsFor != model.current {
+            let (platen, base) = (model.platen, model.current)
+            let d = await Task.detached { platen.printDefaults() }.value
+            guard !Task.isCancelled, base == model.current else { return }
+            defaultsFor = base
+            if let d {
+                if sized == nil { media = d.media }
+                mediaType = d.mediaType
+                tone = d.color ? .colour : d.clean ? .clean : .gray
+                quality = d.quality
+            }
+        }
+        if !caps.media.contains(media) { media = caps.mediaDefault }
+        if let t = mediaType, !caps.mediaTypes.contains(t) { mediaType = nil }
+        if !caps.color, tone == .colour { tone = .gray }
+        if let first = caps.qualities.first, !caps.qualities.contains(quality) { quality = first }
+        copies = min(copies, maxCopies)
     }
 
     private var planKey: String {
         "\(files)|\(ranges)|\(nup)|\(scaleMode)|\(percent)|\(reverse)|\(tone)|\(media)|\(borderless)"
     }
 
-    private func job(_ subset: Subset = .all, reverse rev: Bool? = nil) -> PrintJob {
-        PrintJob(files: files.map(\.path), ranges: ranges, subset: subset, reverse: rev ?? reverse, nup: UInt32(nup), scale: scaleMode.scale(percent),
+    private func job(_ subset: Subset = .all) -> PrintJob {
+        PrintJob(files: files.map(\.path), ranges: ranges, subset: subset, reverse: reverse, nup: UInt32(nup), scale: nup > 1 ? .fit : scaleMode.scale(percent),
                  collate: collate, clean: tone == .clean,
-                 opts: PrintOpts(copies: UInt32(copies), color: tone == .colour, media: media, scaling: "fit", quality: quality, mediaType: mediaType, borderless: borderless))
+                 opts: PrintOpts(copies: UInt32(copies), color: tone == .colour, media: media, scaling: "fit", quality: quality, mediaType: mediaType, borderless: borderless && model.printCaps?.borderless == true))
     }
 
     private func view(_ f: URL) {
@@ -306,22 +426,32 @@ struct PrintTab: View {
         guard sheet != sized else { return }
         sized = sheet
         scaleMode = sheet == nil ? .fit : .actual
-        if sheet != nil { nup = 1 }
+        guard sheet != nil else { return }
+        nup = 1
+        let a4 = "iso_a4_210x297mm"
+        if model.printCaps?.media.contains(a4) != false { media = a4 }
     }
 
     private func updatePlan() async {
         guard !files.isEmpty else {
             plan = nil
+            planError = nil
+            planning = false
             sheets = []
             return
         }
+        planning = true
         try? await Task.sleep(for: .milliseconds(250))
         if Task.isCancelled { return }
         let j = job()
         let platen = model.platen
-        let p = try? await off { try platen.printPlan(job: j) }
+        var p: Plan?
+        var failed: String?
+        do { p = try await off { try platen.printPlan(job: j) } } catch { failed = error.text }
         if Task.isCancelled { return }
         plan = p
+        planError = sel.contains(true) ? failed : nil
+        planning = false
         let count = min(p?.order.count ?? 0, 8)
         let images = await Task.detached {
             (0..<count).map { i in (try? platen.printPreview(job: j, slot: UInt32(i), dpi: 40)).flatMap(UIImage.init(data:)) }
@@ -329,20 +459,34 @@ struct PrintTab: View {
         if !Task.isCancelled { sheets = images }
     }
 
-    private func send(_ j: PrintJob, _ label: String, then: @escaping () -> Void = {}) {
+    private func send(_ j: PrintJob, _ label: String, count: Int, skip: Int = 0) {
         busy = label
         log = nil
+        recovery = nil
+        backs = nil
         let platen = model.platen
-        let progress = printProgress(label) { busy = $0 }
+        let base = model.current
+        let progress = Accepted(from: skip) { done, total in
+            Task { @MainActor in if busy != nil { busy = "\(label) \(done) of \(total)" } }
+        }
         Task {
             do {
-                let n = try await off { try platen.print(job: j, progress: progress) }
-                log = "Sent \(n) \(n == 1 ? "job" : "jobs") to the printer."
+                let n = try await off { try platen.printFiles(job: j, skip: UInt32(skip), progress: progress) }
+                log = "Printer accepted \(plural(Int(n), "job"))."
                 model.outcome += 1
-                then()
+                if j.subset == .odd {
+                    var back = j
+                    back.subset = .even
+                    back.reverse.toggle()
+                    backs = Backs(job: back, count: count, base: base)
+                }
             } catch {
-                log = error.text == "stopped" ? "Stopped. Nothing else will print." : error.text
-                if error.text != "stopped" { model.failure += 1 }
+                let stopped = error.text == "stopped"
+                log = stopped ? "Stopped sending. The printer may have started some sheets." : error.text
+                if !stopped { model.failure += 1 }
+                recovery = Recovery(job: j, label: label, count: count, accepted: progress.count, base: base)
+                resumeAt = min(count, progress.count + 1)
+                if let log { announce(log) }
             }
             busy = nil
         }
