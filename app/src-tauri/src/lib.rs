@@ -78,6 +78,7 @@ pub fn run() {
             commands::delete_preset,
             commands::scan_a4,
             commands::edit_files,
+            commands::estimate_export,
             commands::import_files,
             commands::scan_top,
             commands::scan_bottom,

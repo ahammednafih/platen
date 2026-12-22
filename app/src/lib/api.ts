@@ -85,6 +85,7 @@ export const api = {
   deletePreset: (name: string) => invoke<Preset[]>("delete_preset", { name }),
   scanA4: (slot: Slot = {}) => invoke<PageResult>("scan_a4", slot),
   editFiles: (paths: string[]) => invoke<SessionView>("edit_files", { paths }),
+  estimateExport: (opts: ExportOpts, ranges: string) => invoke<number[]>("estimate_export", { opts, ranges }),
   importFiles: (paths: string[], at?: number) => invoke<PageResult>("import_files", { paths, at }),
   scanTop: () => invoke<TopHalf>("scan_top"),
   scanBottom: (top: TopHalf, slot: Slot = {}) => invoke<PageResult>("scan_bottom", { top, ...slot }),

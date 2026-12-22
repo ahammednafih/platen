@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
-  import { api, type Exported, type ExportOpts } from "./api";
+  import { api, size, type Exported, type ExportOpts } from "./api";
   import Modal from "./Modal.svelte";
 
   let { pages, initialRange = "", onclose, onended }: { pages: number; initialRange?: string; onclose: () => void; onended: () => void } = $props();
@@ -24,6 +24,19 @@
   const names = new Intl.DisplayNames(undefined, { type: "language" });
   const langName = (code: string) => { try { return names.of(code.split("_")[0]) ?? code; } catch { return code; } };
   const anyPdf = $derived(!!opts && (opts.color || opts.share || opts.print));
+
+  let estimates = $state<number[]>([]);
+  $effect(() => {
+    estimates = [];
+    if (!opts || !anyPdf || busy || done) return;
+    const settings = $state.snapshot(opts), pages = ranges;
+    let stale = false;
+    const timer = setTimeout(async () => {
+      const result = await api.estimateExport(settings, pages).catch(() => []);
+      if (!stale) estimates = result;
+    }, 450);
+    return () => { stale = true; clearTimeout(timer); };
+  });
 
   type Flag = Exclude<keyof ExportOpts, "max_mb">;
   const outputs: [Flag, string, string][] = [
@@ -85,13 +98,20 @@
       </fieldset>
       <fieldset>
         <legend><h3>Save</h3></legend>
-        {#each outputs as [k, label, hint] (k)}
+        {#each outputs as [k, label, hint], i (k)}
           <label class="opt">
             <input type="checkbox" bind:checked={opts[k]} />
-            <span><strong>{label}</strong> <span class="muted">— {hint}</span></span>
+            <span><strong>{label}</strong> <span class="muted">— {hint}</span>
+              {#if estimates[i] && opts[k]}
+                <span class="small">{size(estimates[i])} estimated{opts.max_mb && estimates[i] > opts.max_mb * 1e6 ? " before shrinking" : ""}</span>
+              {/if}
+            </span>
           </label>
         {/each}
       </fieldset>
+      {#if anyPdf && !busy}
+        <p class="small muted" role="status">{estimates.length ? "Estimates include page data and an allowance for any searchable text. Final sizes may vary." : "Estimates appear for valid ranges."}</p>
+      {/if}
       <fieldset>
         <legend><h3>Then</h3></legend>
         {#each after as [k, label] (k)}
@@ -134,7 +154,7 @@
 </Modal>
 
 <style>
-  .dialog { width: min(520px, 92vw); padding: 20px 22px; display: grid; gap: 16px; }
+  .dialog { width: min(520px, 92vw); padding: 20px 22px; display: grid; gap: 12px; max-height: 94vh; overflow: auto; }
   fieldset { border: none; margin: 0; padding: 0; display: grid; gap: 6px; }
   legend { padding: 0; margin-bottom: 6px; }
   .opt { display: flex; gap: 10px; align-items: baseline; cursor: pointer; }
