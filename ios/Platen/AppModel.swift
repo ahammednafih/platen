@@ -215,12 +215,13 @@ final class AppModel {
         if label != nil, busy != nil { return }
         if let label { busy = label }
         Task {
-            defer { if label != nil { busy = nil } }
             do {
                 let value = try await off(block)
+                // Before `done`, so it can start the next step.
+                if label != nil { busy = nil; outcome += 1 }
                 done(value)
-                if label != nil { outcome += 1 }
             } catch {
+                if label != nil { busy = nil }
                 if error.text != "stopped" { fail(error.text) }
             }
         }

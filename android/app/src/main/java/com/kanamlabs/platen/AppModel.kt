@@ -200,9 +200,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         if (label != null && _state.value.busy != null) return
         if (label != null) _state.update { it.copy(busy = label) }
         viewModelScope.launch {
+            var running = label != null
             try {
-                done(withContext(Dispatchers.IO) { block() })
+                val value = withContext(Dispatchers.IO) { block() }
                 if (label != null) outcomes.tryEmit(true)
+                // Before `done`, so it can start the next step.
+                running = false
+                if (label != null) _state.update { it.copy(busy = null) }
+                done(value)
             } catch (e: PlatenException) {
                 if (e.message != "stopped") fail(e.message)
             } catch (e: IOException) {
@@ -210,7 +215,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             } catch (e: IllegalStateException) {
                 fail(e.message)
             } finally {
-                if (label != null) _state.update { it.copy(busy = null) }
+                if (running) _state.update { it.copy(busy = null) }
             }
         }
     }
