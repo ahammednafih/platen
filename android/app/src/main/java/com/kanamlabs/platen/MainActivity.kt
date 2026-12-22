@@ -125,8 +125,10 @@ fun AppRoot(model: AppModel, state: AppState, incoming: List<File>, onIncomingTa
     LaunchedEffect(Unit) { model.outcomes.collect { ok -> if (ok) Haptics.confirm(view) else Haptics.reject(view) } }
     LaunchedEffect(incoming) {
         if (incoming.isEmpty()) return@LaunchedEffect
-        printFiles = incoming
-        actualSize = false
+        if (model.readyToPrint()) {
+            printFiles = incoming
+            actualSize = false
+        }
         tab = Tab.Print
         onIncomingTaken()
     }
@@ -151,8 +153,10 @@ fun AppRoot(model: AppModel, state: AppState, incoming: List<File>, onIncomingTa
     if (switching) PrinterSheet(model, state, onSettings = { switching = false; showDevice = true }, onDismiss = { switching = false })
 
     fun print(file: File, actual: Boolean = false) {
-        printFiles = listOf(file)
-        actualSize = actual
+        if (model.readyToPrint()) {
+            printFiles = listOf(file)
+            actualSize = actual
+        }
         tab = Tab.Print
     }
     LaunchedEffect(state.toPrint) {
@@ -235,13 +239,13 @@ fun AppRoot(model: AppModel, state: AppState, incoming: List<File>, onIncomingTa
                     }
                 }
             },
-            snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = if (tab == Tab.Scan && state.session != null) 96.dp else 0.dp)) },
+            snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = if (tab == Tab.Print && model.printing.waiting) 320.dp else if (tab == Tab.Scan && state.session != null) 96.dp else 0.dp)) },
         ) { padding ->
             AnimatedContent(tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab") { t ->
                 when (t) {
                     Tab.Scan -> ScanTab(model, state, padding)
                     Tab.Copy -> CopyTab(model, state, padding)
-                    Tab.Print -> PrintTab(model, state, padding, printFiles, actualSize, onFiles = { printFiles = it })
+                    Tab.Print -> PrintTab(model, state, padding, printFiles, actualSize, onFiles = { printFiles = it; if (it.isEmpty()) actualSize = false })
                     Tab.Files -> FilesTab(
                         model, state, padding,
                         onPrint = { print(it) },

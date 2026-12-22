@@ -443,6 +443,13 @@ struct Toast: View {
     }
 }
 
+/// Millimetres from a media keyword such as `iso_a4_210x297mm`.
+func paperSize(_ media: String) -> (Double, Double)? {
+    guard let m = media.firstMatch(of: /_([\d.]+)x([\d.]+)(mm|in)$/), let w = Double(m.1), let h = Double(m.2) else { return nil }
+    let k = m.3 == "in" ? 25.4 : 1
+    return (w * k, h * k)
+}
+
 struct PaperSection: View {
     let caps: PrintCaps?
     @Binding var media: String
@@ -472,8 +479,14 @@ struct PaperSection: View {
 struct ScaleSection: View {
     @Binding var mode: ScaleMode
     @Binding var percent: Int
+    var nup = 1
 
     var body: some View {
+        if nup > 1 { LabeledContent("Size", value: "Fit each page") } else { choice }
+    }
+
+    @ViewBuilder
+    private var choice: some View {
         Picker("Size", selection: $mode) {
             ForEach(ScaleMode.allCases) { Text($0.rawValue).tag($0) }
         }

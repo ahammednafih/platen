@@ -162,8 +162,9 @@ fun scaleOf(mode: ScaleMode, percent: Int): com.kanamlabs.platen.core.Scale = wh
 }
 
 @Composable
-fun ScalePicker(mode: ScaleMode, percent: Int, onMode: (ScaleMode) -> Unit, onPercent: (Int) -> Unit) {
+fun ScalePicker(mode: ScaleMode, percent: Int, onMode: (ScaleMode) -> Unit, onPercent: (Int) -> Unit, nup: Int = 1) {
     Labeled("Size") {
+        if (nup > 1) return@Labeled Text("Fit each page", style = MaterialTheme.typography.bodyMedium)
         Choice(ScaleMode.entries.map { it to it.label }, mode, onMode)
         if (mode == ScaleMode.Percent) PercentStepper(percent, onPercent)
     }
@@ -172,6 +173,13 @@ fun ScalePicker(mode: ScaleMode, percent: Int, onMode: (ScaleMode) -> Unit, onPe
 @Composable
 private fun PercentStepper(percent: Int, onPercent: (Int) -> Unit) {
     Stepper("Scale, %", percent, 25..400) { onPercent(if (it > percent) (percent / 5 + 1) * 5 else ((percent - 1) / 5) * 5) }
+}
+
+/** Millimetres from a media keyword such as `iso_a4_210x297mm`. */
+fun paperSize(media: String): Pair<Double, Double>? {
+    val (w, h, unit) = Regex("_([\\d.]+)x([\\d.]+)(mm|in)$").find(media)?.destructured ?: return null
+    val k = if (unit == "in") 25.4 else 1.0
+    return w.toDouble() * k to h.toDouble() * k
 }
 
 fun paperTypeName(kw: String): String = when (kw) {

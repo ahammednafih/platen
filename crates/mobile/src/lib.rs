@@ -469,6 +469,22 @@ impl Platen {
         Ok(self.stopped(res)?.len() as u32)
     }
 
+    /// Like `print`, from the sheet after `skip` in this pass, and remembers the options for this printer.
+    pub fn print_files(&self, job: PrintJob, skip: u32, progress: Arc<dyn PrintProgress>) -> Result<u32> {
+        let (p, host) = (self.printer()?, self.scanner()?.host().to_string());
+        let job: printjob::PrintJob = job.into();
+        self.stop.store(false, Ordering::Relaxed);
+        let res = job.run_from(&p, "scan", &self.stop, skip as usize, |done, total| progress.progress(done as u32, total as u32));
+        let sent = self.stopped(res)?.len() as u32;
+        let _ = job.defaults().save(&host);
+        Ok(sent)
+    }
+
+    /// The options last printed with on the current printer.
+    pub fn print_defaults(&self) -> Option<PrintDefaults> {
+        Some(printjob::Defaults::load(self.scanner().ok()?.host())?.into())
+    }
+
     /// What the printer at `base` offers, without making it the app's current device.
     pub fn print_caps_on(&self, base: String) -> Result<PrintCaps> {
         Ok(Printer::for_host(Scanner::at(&base).host()).caps()?.into())

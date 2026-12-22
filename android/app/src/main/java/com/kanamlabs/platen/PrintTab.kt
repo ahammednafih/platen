@@ -104,71 +104,187 @@ import com.kanamlabs.platen.core.PrintProgress
 import com.kanamlabs.platen.core.Quality
 import com.kanamlabs.platen.core.Scale
 import com.kanamlabs.platen.core.Subset
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private enum class Tone(val label: String) { Colour("Colour"), Gray("Gray"), Clean("B&W") }
+internal enum class Tone(val label: String) { Colour("Colour"), Gray("Gray"), Clean("B&W") }
 
-private data class SrcPage(val file: File, val index: Int)
+internal data class SrcPage(val file: File, val index: Int)
+
+class Backs(val job: PrintJob, val count: Int, val base: String?)
+
+class Recovery(val job: PrintJob, val label: String, val count: Int, val accepted: Int, val base: String?)
+
+/** The print being set up or sent. It outlives the Print tab, so switching tabs doesn't lose it. */
+class PrintState {
+    internal var pages by mutableStateOf<List<SrcPage>>(emptyList())
+    var sel by mutableStateOf<List<Boolean>>(emptyList())
+    var ranges by mutableStateOf("")
+    var nup by mutableIntStateOf(1)
+    var scaleMode by mutableStateOf(ScaleMode.Fit)
+    var percent by mutableIntStateOf(100)
+    var reverse by mutableStateOf(false)
+    var copies by mutableIntStateOf(1)
+    var collate by mutableStateOf(true)
+    internal var tone by mutableStateOf(Tone.Colour)
+    var media by mutableStateOf("iso_a4_210x297mm")
+    var quality by mutableStateOf(Quality.NORMAL)
+    var mediaType by mutableStateOf<String?>(null)
+    var borderless by mutableStateOf(false)
+    var twoSided by mutableStateOf(false)
+    var plan by mutableStateOf<Plan?>(null)
+    var planning by mutableStateOf(false)
+    var planError by mutableStateOf<String?>(null)
+    var sheets by mutableStateOf<List<Bitmap?>>(emptyList())
+    var busy by mutableStateOf<String?>(null)
+    var backs by mutableStateOf<Backs?>(null)
+    var recovery by mutableStateOf<Recovery?>(null)
+    var resumeAt by mutableIntStateOf(1)
+    var log by mutableStateOf<String?>(null)
+    var loaded: List<File> = emptyList()
+    var actual by mutableStateOf(false)
+    var defaultsFor: String? = null
+
+    val waiting get() = backs != null || recovery != null
+    val locked get() = busy != null || waiting
+
+    fun send(model: AppModel, j: PrintJob, label: String, count: Int, skip: Int = 0) {
+        val base = model.state.value.current
+        var accepted = skip
+        busy = label
+        log = null
+        recovery = null
+        backs = null
+        model.viewModelScope.launch {
+            try {
+                val n = withContext(Dispatchers.IO) {
+                    model.platen.printFiles(j, skip.toUInt(), object : PrintProgress {
+                        override fun progress(done: UInt, total: UInt) {
+                            accepted = done.toInt()
+                            busy = "$label $done of $total"
+                        }
+                    })
+                }
+                log = "Printer accepted ${plural(n.toInt(), "job")}."
+                model.outcomes.tryEmit(true)
+                if (j.subset == Subset.ODD) backs = Backs(j.copy(subset = Subset.EVEN, reverse = !j.reverse), count, base)
+            } catch (e: PlatenException) {
+                val stopped = e.message == "stopped"
+                log = if (stopped) "Stopped sending. The printer may have started some sheets." else e.message
+                if (!stopped) model.outcomes.tryEmit(false)
+                recovery = Recovery(j, label, count, accepted, base)
+                resumeAt = (accepted + 1).coerceAtMost(count)
+            } finally {
+                busy = null
+            }
+        }
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PrintTab(model: AppModel, state: AppState, padding: PaddingValues, files: List<File>, actualSize: Boolean, onFiles: (List<File>) -> Unit) {
+    val st = model.printing
     val scope = rememberCoroutineScope()
-    var pages by remember { mutableStateOf<List<SrcPage>>(emptyList()) }
-    var sel by remember { mutableStateOf<List<Boolean>>(emptyList()) }
-    var ranges by remember { mutableStateOf("") }
-    var nup by remember { mutableIntStateOf(1) }
-    var scaleMode by remember { mutableStateOf(if (actualSize) ScaleMode.Actual else ScaleMode.Fit) }
-    var percent by remember { mutableIntStateOf(100) }
-    val scale = scaleOf(scaleMode, percent)
-    var reverse by remember { mutableStateOf(false) }
-    var copies by remember { mutableIntStateOf(1) }
-    var collate by remember { mutableStateOf(true) }
-    var tone by remember { mutableStateOf(Tone.Colour) }
-    var media by remember { mutableStateOf(state.printCaps?.mediaDefault ?: "iso_a4_210x297mm") }
-    var quality by remember { mutableStateOf(Quality.NORMAL) }
-    var mediaType by remember { mutableStateOf<String?>(null) }
-    var borderless by remember { mutableStateOf(false) }
+    var pages by st::pages
+    var sel by st::sel
+    var ranges by st::ranges
+    var nup by st::nup
+    var scaleMode by st::scaleMode
+    var percent by st::percent
+    var reverse by st::reverse
+    var copies by st::copies
+    var collate by st::collate
+    var tone by st::tone
+    var media by st::media
+    var quality by st::quality
+    var mediaType by st::mediaType
+    var borderless by st::borderless
+    var twoSided by st::twoSided
+    var plan by st::plan
+    var sheets by st::sheets
     var cropping by remember { mutableStateOf<File?>(null) }
     var viewing by remember { mutableStateOf<Int?>(null) }
     var viewingSheet by remember { mutableStateOf<Int?>(null) }
     val click = rememberClick()
-    var twoSided by remember { mutableStateOf(false) }
-    var plan by remember { mutableStateOf<Plan?>(null) }
-    var sheets by remember { mutableStateOf<List<Bitmap?>>(emptyList()) }
-    var busy by remember { mutableStateOf<String?>(null) }
-    var flip by remember { mutableStateOf(false) }
-    var log by remember { mutableStateOf<String?>(null) }
+    val scale = if (nup > 1) Scale.Fit else scaleOf(scaleMode, percent)
+    val edgeless = borderless && state.printCaps?.borderless == true
+    val online = state.device != null && !state.offline
+    val sides = plan?.sheets?.toInt() ?: 0
+    val duplex = twoSided && sides > 1
+    val sheetsOut = (if (duplex) (sides + 1) / 2 else sides) * copies
+    val maxCopies = (state.printCaps?.maxCopies ?: 99).coerceAtLeast(1)
+    val wrongPaper = st.actual && scaleMode == ScaleMode.Actual && nup == 1 && paperSize(media)?.let { (w, h) -> w < 209.9 || h < 296.9 } == true
+
+    fun caption(i: Int): String {
+        val side = plan?.order?.getOrNull(i)?.toInt()
+        return if (!duplex || side == null) "Sheet ${i + 1}" else "Sheet ${side / 2 + 1}, ${if (side % 2 == 0) "front" else "back"}"
+    }
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) model.work("Opening", { uris.map { model.saveFolder.copyToCache(it) } }) { onFiles(files + it) }
     }
 
-    fun job(subset: Subset = Subset.ALL, rev: Boolean = reverse) = PrintJob(
-        files.map { it.path }, ranges, subset, rev, nup.toUInt(), scale, collate, tone == Tone.Clean,
-        PrintOpts(copies.toUInt(), tone == Tone.Colour, media, "fit", quality, mediaType, borderless),
+    fun job(subset: Subset = Subset.ALL) = PrintJob(
+        files.map { it.path }, ranges, subset, reverse, nup.toUInt(), scale, collate, tone == Tone.Clean,
+        PrintOpts(copies.toUInt(), tone == Tone.Colour, media, "fit", quality, mediaType, edgeless),
     )
 
+    LaunchedEffect(state.current, state.printCaps) {
+        val caps = state.printCaps ?: return@LaunchedEffect
+        if (st.defaultsFor != state.current) {
+            val d = withContext(Dispatchers.IO) { model.platen.printDefaults() }
+            st.defaultsFor = state.current
+            if (d != null) {
+                if (!st.actual) media = d.media
+                mediaType = d.mediaType
+                tone = if (d.color) Tone.Colour else if (d.clean) Tone.Clean else Tone.Gray
+                quality = d.quality
+            }
+        }
+        if (media !in caps.media) media = caps.mediaDefault
+        if (mediaType != null && mediaType !in caps.mediaTypes) mediaType = null
+        if (!caps.color && tone == Tone.Colour) tone = Tone.Gray
+        if (caps.qualities.isNotEmpty() && quality !in caps.qualities) quality = caps.qualities.first()
+        copies = copies.coerceAtMost(maxCopies)
+    }
+    LaunchedEffect(actualSize) {
+        if (st.actual == actualSize) return@LaunchedEffect
+        st.actual = actualSize
+        scaleMode = if (actualSize) ScaleMode.Actual else ScaleMode.Fit
+        if (!actualSize) return@LaunchedEffect
+        nup = 1
+        val a4 = "iso_a4_210x297mm"
+        if (state.printCaps?.media?.contains(a4) != false) media = a4
+    }
     LaunchedEffect(files) {
+        if (st.loaded == files) return@LaunchedEffect
         pages = withContext(Dispatchers.IO) {
             files.flatMap { f -> (0 until runCatching { model.platen.pageCount(f.path).toInt() }.getOrDefault(1)).map { SrcPage(f, it) } }
         }
         sel = pages.map { true }
         ranges = ""
+        st.loaded = files
     }
-    LaunchedEffect(files, ranges, nup, scale, reverse, tone, media, borderless) {
+    LaunchedEffect(files, ranges, nup, scale, reverse, tone, media, edgeless) {
         if (files.isEmpty()) {
             plan = null
             sheets = emptyList()
+            st.planError = null
+            st.planning = false
             return@LaunchedEffect
         }
+        st.planning = true
         delay(250)
         val j = job()
-        plan = withContext(Dispatchers.IO) { runCatching { model.platen.printPlan(j) }.getOrNull() }
+        val planned = withContext(Dispatchers.IO) { runCatching { model.platen.printPlan(j) } }
+        plan = planned.getOrNull()
+        st.planError = planned.exceptionOrNull()?.message?.takeIf { sel.any { it } }
+        st.planning = false
         val count = plan?.order?.size?.coerceAtMost(8) ?: 0
         sheets = withContext(Dispatchers.IO) {
             (0 until count).map { i ->
@@ -180,26 +296,6 @@ fun PrintTab(model: AppModel, state: AppState, padding: PaddingValues, files: Li
     fun setSel(s: List<Boolean>) {
         sel = s
         ranges = if (s.all { it }) "" else toRanges(s)
-    }
-
-    fun send(j: PrintJob, label: String, then: () -> Unit = {}) = scope.launch {
-        busy = label
-        log = null
-        try {
-            val n = withContext(Dispatchers.IO) {
-                model.platen.print(j, object : PrintProgress {
-                    override fun progress(done: UInt, total: UInt) {
-                        busy = "$label $done of $total"
-                    }
-                })
-            }
-            log = "Sent $n ${if (n == 1u) "job" else "jobs"} to the printer."
-            then()
-        } catch (e: PlatenException) {
-            log = if (e.message == "stopped") "Stopped. Nothing else will print." else e.message
-        } finally {
-            busy = null
-        }
     }
 
     val tick = rememberTick()
@@ -285,22 +381,24 @@ fun PrintTab(model: AppModel, state: AppState, padding: PaddingValues, files: Li
                 }, label = { Text("Pages, like 1-3, 6") }, singleLine = true, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
             }
 
-            plan?.let { p ->
+            if (plan != null) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "${p.order.size} ${if (p.order.size == 1) "sheet" else "sheets"}${if (copies > 1) ", $copies copies" else ""}. Tap one to see it bigger",
+                        "${plural(sheetsOut, "sheet")}${if (duplex) ", both sides" else ""}${if (copies > 1) ", $copies copies" else ""}. Tap one to see it bigger",
                         style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp),
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)) {
                         itemsIndexed(sheets) { i, b ->
-                            Paper(
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) { Paper(
                                 Modifier.size(80.dp, 113.dp).combinedClickable(
                                     onClick = { click(); viewingSheet = i },
                                     onLongClick = { click(); viewingSheet = i },
-                                    onClickLabel = "View sheet ${i + 1}",
-                                ).semantics { contentDescription = "Sheet ${i + 1}" },
+                                    onClickLabel = "View ${caption(i)}",
+                                ).semantics { contentDescription = caption(i) },
                             ) {
                                 b?.let { Image(it.asImageBitmap(), null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
+                            }
+                                Text(caption(i), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -310,12 +408,19 @@ fun PrintTab(model: AppModel, state: AppState, padding: PaddingValues, files: Li
         val settings: @Composable ColumnScope.() -> Unit = {
             Section("Layout") {
                 Labeled("Pages per sheet") { Choice(listOf(1, 2, 4, 6, 9, 16).map { it to "$it" }, nup, { nup = it }) }
-                ScalePicker(scaleMode, percent, { scaleMode = it }, { percent = it })
+                ScalePicker(scaleMode, percent, { scaleMode = it }, { percent = it }, nup)
                 Toggle("Reverse order", reverse) { reverse = it }
-                Toggle("Two-sided by hand", twoSided) { twoSided = it }
+                Toggle("Two-sided by hand", twoSided, enabled = sides != 1) { twoSided = it }
+                when {
+                    wrongPaper -> "This sheet needs A4 or larger at actual size. Choose larger paper or Fit to sheet."
+                    edgeless -> "Borderless printing enlarges the page and trims its edges."
+                    scale != Scale.Fit -> "At this size, content near the edges may be cut off."
+                    sides == 1 -> "Everything fits on one side."
+                    else -> null
+                }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = if (wrongPaper) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             Section("Copies and colour") {
-                Stepper("Copies", copies, 1..99) { copies = it }
+                Stepper("Copies", copies, 1..maxCopies) { copies = it }
                 Toggle("Whole sets (1 2 3, 1 2 3)", collate, enabled = copies > 1) { collate = it }
                 Labeled("Colour") { Choice(Tone.entries.map { it to it.label }, tone, { tone = it }) }
             }
@@ -323,20 +428,35 @@ fun PrintTab(model: AppModel, state: AppState, padding: PaddingValues, files: Li
                 PaperAndQuality(state, media, { media = it }, quality, { quality = it }, mediaType, { mediaType = it })
                 if (state.printCaps?.borderless == true) Toggle("Borderless (to the edges of the paper)", borderless) { borderless = it }
             }
-            log?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+            st.planError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            st.log?.takeIf { !st.waiting }?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
         }
         val printBar: @Composable () -> Unit = {
-            AnimatedContent(busy, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "print") { b ->
+            AnimatedContent(st.busy, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "print") { b ->
                 if (b != null) {
                     BusyPill("$b…", Modifier.fillMaxWidth()) {
                         TextButton(onClick = { scope.launch(Dispatchers.IO) { runCatching { model.platen.stopJob() } } }, shapes = ButtonDefaults.shapes()) {
                             Text("Stop", color = MaterialTheme.colorScheme.inverseOnSurface)
                         }
                     }
+                } else if (st.recovery != null) {
+                    st.recovery?.let { r ->
+                        PassCard(
+                            "${r.label} stopped", "${st.log?.plus("\n").orEmpty()}${r.accepted} of ${plural(r.count, "sheet")} accepted so far. Check what came out before resuming. Count from the start of this pass, including all copies.",
+                            "Resume", enabled = online && r.base == state.current, onCancel = { st.recovery = null }, onAction = { st.send(model, r.job, r.label, r.count, st.resumeAt - 1) },
+                        ) { Stepper("Resume at sheet", st.resumeAt, 1..r.count.coerceAtLeast(1)) { st.resumeAt = it } }
+                    }
+                } else if (st.backs != null) {
+                    st.backs?.let { p ->
+                        PassCard(
+                            "Fronts accepted", "Wait for all sheets to finish. Put the printed stack back in the paper tray, blank side up as the printer feeds it, top edge first.",
+                            "Print backs", enabled = online && p.base == state.current, onCancel = { st.backs = null }, onAction = { st.send(model, p.job, "Printing backs", p.count) },
+                        )
+                    }
                 } else {
                     Button(
-                        onClick = { if (twoSided) send(job(Subset.ODD), "Printing fronts") { flip = true } else send(job(), "Printing") },
-                        enabled = state.device != null && plan != null && sel.any { it },
+                        onClick = { st.send(model, job(if (duplex) Subset.ODD else Subset.ALL), if (duplex) "Printing fronts" else "Printing", sheetsOut) },
+                        enabled = online && !st.planning && plan != null && !wrongPaper && sel.any { it },
                         shapes = ButtonDefaults.shapes(),
                         contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MediumContainerHeight),
                         modifier = Modifier.fillMaxWidth().heightIn(ButtonDefaults.MediumContainerHeight),
@@ -345,7 +465,7 @@ fun PrintTab(model: AppModel, state: AppState, padding: PaddingValues, files: Li
                         Spacer(Modifier.width(ButtonDefaults.iconSpacingFor(ButtonDefaults.MediumContainerHeight)))
                         Text(
                             when {
-                                twoSided -> "Print fronts"
+                                duplex -> "Print fronts"
                                 copies > 1 -> "Print $copies copies"
                                 else -> "Print"
                             },
@@ -384,7 +504,7 @@ fun PrintTab(model: AppModel, state: AppState, padding: PaddingValues, files: Li
             }
         } else {
             Box(Modifier.fillMaxSize().padding(padding)) {
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = if (st.waiting) 320.dp else 104.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     LowInk(state)
                     source()
                     settings()
@@ -410,15 +530,20 @@ fun PrintTab(model: AppModel, state: AppState, padding: PaddingValues, files: Li
     cropping?.let { f ->
         ImageCropDialog(f, onDismiss = { cropping = null }) { out -> onFiles(files.map { if (it == f) out else it }); cropping = null }
     }
+}
 
-    if (flip) {
-        AlertDialog(
-            onDismissRequest = { flip = false },
-            title = { Text("Flip the stack") },
-            text = { Text("Take the printed sheets, turn the stack over without changing its order, and put it back in the tray.") },
-            confirmButton = { TextButton(onClick = { flip = false; send(job(Subset.EVEN, !reverse), "Printing backs") }) { Text("Print backs") } },
-            dismissButton = { TextButton(onClick = { flip = false }) { Text("Skip") } },
-        )
+@Composable
+private fun PassCard(title: String, text: String, action: String, enabled: Boolean, onCancel: () -> Unit, onAction: () -> Unit, extra: @Composable () -> Unit = {}) {
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            extra()
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = onCancel, shapes = ButtonDefaults.shapes()) { Text("Cancel") }
+                Button(onClick = onAction, enabled = enabled, shapes = ButtonDefaults.shapes()) { Text(action) }
+            }
+        }
     }
 }
 

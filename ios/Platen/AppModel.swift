@@ -52,6 +52,8 @@ final class AppModel {
     var keepDays: Int
     var tab: AppTab = .scan
     var printFiles: [URL] = []
+    /// A print is running, or waiting for its backs or to resume.
+    var printLocked = false
     var shrinking: (file: URL, folder: String?)?
     var outcome = 0
     var renamingScan = false
@@ -75,8 +77,6 @@ final class AppModel {
         find()
         cleanOldDrafts()
     }
-
-    var scansDir: URL { Storage.scans }
 
     func setAccent(_ a: Accent) {
         prefs.set(a.rawValue, forKey: "accent")
@@ -208,6 +208,8 @@ final class AppModel {
     }
 
     var host: String? { device?.host.components(separatedBy: ":").first }
+
+    var offline: Bool { status.map { $0.scanner == "Offline" && $0.printer == nil } ?? false }
 
     var lowInks: [Ink] { status?.printer?.ink.filter { (0...15).contains($0.level) } ?? [] }
 
@@ -433,7 +435,15 @@ final class AppModel {
         }
     }
 
+    private func readyToPrint() -> Bool {
+        guard printLocked else { return true }
+        say("Finish or cancel the current print first.")
+        tab = .print
+        return false
+    }
+
     func printScan(pages: String = "") {
+        guard readyToPrint() else { return }
         let platen = platen
         work("Making a PDF", { try platen.scanToPdf(pages: pages) }) { path in
             self.printFiles = [URL(fileURLWithPath: path)]
@@ -442,6 +452,7 @@ final class AppModel {
     }
 
     func openInPrint(_ files: [URL], actualSize: Bool = false) {
+        guard readyToPrint() else { return }
         self.actualSize = actualSize ? files.first : nil
         printFiles = files
         tab = .print
@@ -480,6 +491,7 @@ final class AppModel {
     }
 
     func open(_ urls: [URL]) {
+        guard readyToPrint() else { return }
         work("Opening", { try urls.map(Storage.incoming) }) { files in
             self.printFiles = files
             self.tab = .print
@@ -487,6 +499,7 @@ final class AppModel {
     }
 
     func print(_ f: SavedFile) {
+        guard readyToPrint() else { return }
         work("Opening", { try Storage.incoming(f.url) }) { url in
             self.printFiles = [url]
             self.tab = .print
