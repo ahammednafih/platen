@@ -77,7 +77,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingToolbarDefaults
@@ -128,6 +131,7 @@ fun ScanActions(model: AppModel, state: AppState) {
     Box {
         IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
         DropdownMenu(menu, { menu = false }) {
+            if (s.pages.isNotEmpty()) DropdownMenuItem({ Text("Select pages") }, { menu = false; model.select(emptySet()) }, leadingIcon = { Icon(Icons.Outlined.CheckCircle, null) })
             DropdownMenuItem({ Text("Rename") }, { menu = false; renaming = true }, leadingIcon = { Icon(Icons.Outlined.Edit, null) })
             DropdownMenuItem({ Text("Close scan") }, { menu = false; model.closeScan() }, leadingIcon = { Icon(Icons.Outlined.Close, null) })
         }
@@ -227,7 +231,8 @@ private fun SessionPane(model: AppModel, state: AppState, padding: PaddingValues
     var viewing by remember { mutableStateOf<Int?>(null) }
     var tools by remember { mutableStateOf<Int?>(null) }
     var showSettings by remember { mutableStateOf(false) }
-    var showExport by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf<String?>(null) }
+    val print = { range: String -> model.work("Making a PDF", { File(model.platen.scanToPdf(range)) }, onPrint) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) model.importFiles(uris) }
 
     val pages: @Composable ColumnScope.() -> Unit = {
@@ -261,7 +266,8 @@ private fun SessionPane(model: AppModel, state: AppState, padding: PaddingValues
                         val lifted = dragFrom == i
                         PageSheet(
                             i, p, fresh = p.file == state.fresh, dropHere = dragTo == i && dragFrom != i,
-                            onOpen = { viewing = i }, onTools = { click(); tools = i },
+                            picked = state.selection?.contains(p.file),
+                            onOpen = { if (state.selection != null) { click(); model.toggle(p.file) } else viewing = i }, onTools = { click(); tools = i },
                             onMove = { to -> if (to in session.pages.indices) { model.movePage(i, to); click() } },
                             last = session.pages.lastIndex,
                             modifier = (if (lifted) Modifier.zIndex(1f) else Modifier.animateItem())
@@ -318,7 +324,8 @@ private fun SessionPane(model: AppModel, state: AppState, padding: PaddingValues
             }
         }
         val idle = state.busy == null && state.top == null
-        HorizontalFloatingToolbar(
+        if (state.selection != null && state.busy == null) SelectionBar(model, state, onPrint = print, onExport = { exporting = it })
+        else HorizontalFloatingToolbar(
             expanded = true,
             floatingActionButton = {
                 FloatingToolbarDefaults.VibrantFloatingActionButton(
@@ -335,10 +342,8 @@ private fun SessionPane(model: AppModel, state: AppState, padding: PaddingValues
             ToolbarButton(R.drawable.ic_tune, "Scan settings") { showSettings = true }
             ToolbarButton(R.drawable.ic_long_page, "Scan a long page", enabled = idle && state.device != null) { model.scanTop() }
             ToolbarButton(R.drawable.ic_add_file, "Add a PDF or image", enabled = idle) { pick.launch(arrayOf("application/pdf", "image/jpeg", "image/png")) }
-            ToolbarButton(R.drawable.ic_export, "Export", enabled = session.pages.isNotEmpty()) { showExport = true }
-            ToolbarButton(R.drawable.ic_print, "Print", enabled = session.pages.isNotEmpty() && idle) {
-                model.work("Making a PDF", { File(model.platen.scanToPdf()) }, onPrint)
-            }
+            ToolbarButton(R.drawable.ic_export, "Export", enabled = session.pages.isNotEmpty()) { exporting = "" }
+            ToolbarButton(R.drawable.ic_print, "Print", enabled = session.pages.isNotEmpty() && idle) { print("") }
         }
     }
     if (isTabletop()) {
@@ -359,7 +364,7 @@ private fun SessionPane(model: AppModel, state: AppState, padding: PaddingValues
         PageTools(model, session.pages[i], i, session.pages.size, onView = { tools = null; viewing = i }, onDismiss = { tools = null })
     }
     if (showSettings) ScanSettingsSheet(model, state, onDismiss = { showSettings = false })
-    if (showExport) ExportSheet(model, onDismiss = { showExport = false })
+    exporting?.let { ExportSheet(model, it, onDismiss = { exporting = null }) }
 }
 
 @Composable
@@ -379,22 +384,27 @@ private fun SettingsChips(state: AppState, onClick: () -> Unit) {
 }
 
 @Composable
-private fun PageSheet(index: Int, p: Page, fresh: Boolean, dropHere: Boolean, onOpen: () -> Unit, onTools: () -> Unit, onMove: (Int) -> Unit, last: Int, modifier: Modifier = Modifier) {
+private fun PageSheet(index: Int, p: Page, fresh: Boolean, dropHere: Boolean, picked: Boolean?, onOpen: () -> Unit, onTools: () -> Unit, onMove: (Int) -> Unit, last: Int, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Surface(
             onClick = onOpen,
             modifier = Modifier.semantics {
+                if (picked != null) selected = picked
                 customActions = listOfNotNull(
                     CustomAccessibilityAction("Move earlier") { onMove(index - 1); true }.takeIf { index > 0 },
                     CustomAccessibilityAction("Move later") { onMove(index + 1); true }.takeIf { index < last },
                 )
             },
             color = androidx.compose.ui.graphics.Color.Transparent,
-            border = if (dropHere) BorderStroke(3.dp, MaterialTheme.colorScheme.primary) else null,
+            border = if (dropHere || picked == true) BorderStroke(3.dp, MaterialTheme.colorScheme.primary) else null,
             shape = RoundedCornerShape(6.dp),
         ) {
             Paper(Modifier.fillMaxWidth().aspectRatio(p.w.toFloat() / p.h.toFloat()), fresh = fresh) {
                 FileImage(p.path, 420, "Page ${index + 1}", Modifier.fillMaxSize())
+                if (picked != null) Icon(
+                    if (picked) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked, null,
+                    Modifier.padding(8.dp), tint = if (picked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                )
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -473,11 +483,11 @@ private fun ScanSettingsSheet(model: AppModel, state: AppState, onDismiss: () ->
 }
 
 @Composable
-private fun ExportSheet(model: AppModel, onDismiss: () -> Unit) {
+private fun ExportSheet(model: AppModel, initial: String, onDismiss: () -> Unit) {
     val saved = remember { model.platen.exportOpts() }
     var opts by remember { mutableStateOf(saved) }
     var limit by remember { mutableStateOf(saved.maxMb?.toString() ?: "") }
-    var pages by remember { mutableStateOf("") }
+    var pages by remember { mutableStateOf(initial) }
     val partial = pages.isNotBlank()
     Sheet(onDismiss) {
         run {

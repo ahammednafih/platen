@@ -7,7 +7,7 @@ use platen_core::escl::Scanner;
 use platen_core::history::History;
 use platen_core::ipp::Printer;
 use platen_core::session::{self, Session};
-use platen_core::{adjust, copy, device, maintenance, pdfedit, presets, printjob, render, webui};
+use platen_core::{adjust, copy, device, maintenance, pages, pdfedit, presets, printjob, render, sheet, webui};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -233,6 +233,21 @@ impl Platen {
         self.place(c, Some(index), None)
     }
 
+    /// Change several pages as one undo step. Pages that need no change are left alone.
+    pub fn change_pages(&self, indices: Vec<u32>, action: PageAction) -> Result<SessionView> {
+        let before = self.snapshot()?;
+        let fill = self.settings.lock().unwrap().fill;
+        let files: Vec<String> = before.pages.iter().map(|p| p.file.clone()).collect();
+        let changed = pages::change(&before.dir, before.pages, indices.into_iter().map(|i| i as usize).collect(), action.into(), fill)?;
+        self.edit(|pages| {
+            if !pages.iter().map(|p| &p.file).eq(&files) {
+                return Err(fail("The scan changed. Try again."));
+            }
+            *pages = changed;
+            Ok(())
+        })
+    }
+
     /// The paper's rectangle on a page, as fractions, for the crop tool's Auto.
     pub fn paper_bounds(&self, index: u32) -> Result<Option<Bounds>> {
         let (dir, page) = (self.session_dir()?, self.page(index)?);
@@ -290,9 +305,10 @@ impl Platen {
         Ok(Exported { files: files.iter().map(|f| f.to_string_lossy().into_owned()).collect(), closed: opts.cleanup })
     }
 
-    /// A PDF of the open scan in the cache, for printing it.
-    pub fn scan_to_pdf(&self) -> Result<String> {
-        let s = self.snapshot()?;
+    /// A PDF of the open scan in the cache, for printing it. `pages` is a range; empty takes every page.
+    pub fn scan_to_pdf(&self, pages: String) -> Result<String> {
+        let mut s = self.snapshot()?;
+        s.pages = sheet::pick(&pages, s.pages.len())?.into_iter().map(|i| s.pages[i].clone()).collect();
         let out = device::cache_dir().join("print").join(format!("{}.pdf", s.name));
         s.write_pdf(&out)?;
         Ok(out.to_string_lossy().into_owned())
@@ -408,7 +424,7 @@ impl Platen {
     /// One scan enlarged across `n`×`n` sheets of the paper named by the IPP `media` keyword.
     pub fn copy_poster(&self, path: String, n: u32, media: String) -> Result<Vec<String>> {
         let dir = self.copy_dir()?;
-        let paper = platen_core::sheet::Paper::from_media(&media).unwrap_or(platen_core::sheet::Paper::A4);
+        let paper = sheet::Paper::from_media(&media).unwrap_or(sheet::Paper::A4);
         Ok(copy::poster(Path::new(&path), n, paper, &dir)?.into_iter().map(|p| p.to_string_lossy().into_owned()).collect())
     }
 
@@ -488,8 +504,10 @@ impl Platen {
         let mut g = self.session.lock().unwrap();
         let s = g.as_mut().ok_or_else(|| fail("No scan open"))?;
         let before = s.pages.clone();
-        f(&mut s.pages)?;
-        s.save()?;
+        if let Err(e) = f(&mut s.pages).and_then(|()| Ok(s.save()?)) {
+            s.pages = before;
+            return Err(e);
+        }
         let mut h = self.history.lock().unwrap();
         h.record(before);
         Ok(SessionView::of(s, h.can()))
@@ -527,3 +545,6 @@ impl Platen {
         Ok(PageResult { session, index: index as u32, note: c.note })
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -15,6 +15,7 @@ struct ScanActions: ToolbarContent {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("More", systemImage: "ellipsis") {
+                    if !s.pages.isEmpty { Button("Select pages", systemImage: "checkmark.circle") { model.selection = [] } }
                     Button("Rename", systemImage: "pencil") { model.renamingScan = true }
                     Button("Close scan", systemImage: "xmark") { model.closeScan() }
                 }
@@ -134,7 +135,7 @@ private struct SessionPane: View {
     @State private var viewing: Int?
     @State private var tools: Int?
     @State private var showSettings = false
-    @State private var showExport = false
+    @State private var exporting: ExportRange?
     @State private var dropTarget: Int?
 
     var body: some View {
@@ -154,7 +155,8 @@ private struct SessionPane: View {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 20)], spacing: 20) {
                             ForEach(Array(session.pages.enumerated()), id: \.element.file) { i, p in
                                 PageCell(index: i, page: p, fresh: p.file == model.fresh, dropHere: dropTarget == i,
-                                         onOpen: { viewing = i }, onTools: { tools = i },
+                                         picked: model.selection.map { $0.contains(p.file) },
+                                         onOpen: { open(i, p.file) }, onTools: { tools = i },
                                          onMove: i > 0 || i < session.pages.count - 1 ? { to in model.movePage(i, to) } : nil,
                                          last: session.pages.count - 1)
                                     .draggable(p.file) {
@@ -177,7 +179,16 @@ private struct SessionPane: View {
             }
             .ignoresSafeArea(edges: .bottom)
         }
-        .overlay(alignment: .bottom) { Controls(showSettings: $showSettings, showExport: $showExport).padding(.bottom, 12) }
+        .overlay(alignment: .bottom) {
+            Group {
+                if model.selection != nil, model.busy == nil {
+                    SelectionBar { exporting = ExportRange(pages: $0) }
+                } else {
+                    Controls(showSettings: $showSettings) { exporting = ExportRange(pages: "") }
+                }
+            }
+            .padding(.bottom, 12)
+        }
         .sensoryFeedback(.selection, trigger: dropTarget)
         .fullScreenCover(item: Binding(get: { viewing.map(Slot.init) }, set: { viewing = $0?.index })) { slot in
             PageViewer(sources: session.pages.map { .init(path: $0.path, page: 0) }, start: slot.index)
@@ -191,8 +202,19 @@ private struct SessionPane: View {
             }
         }
         .sheet(isPresented: $showSettings) { ScanSettingsSheet() }
-        .sheet(isPresented: $showExport) { ExportSheet() }
+        .sheet(item: $exporting) { ExportSheet(pages: $0.pages) }
     }
+
+    private func open(_ i: Int, _ file: String) {
+        guard var s = model.selection else { return viewing = i }
+        if s.remove(file) == nil { s.insert(file) }
+        model.selection = s
+    }
+}
+
+struct ExportRange: Identifiable {
+    let pages: String
+    var id: String { pages }
 }
 
 struct Slot: Identifiable {
@@ -203,7 +225,7 @@ struct Slot: Identifiable {
 private struct Controls: View {
     @Environment(AppModel.self) private var model
     @Binding var showSettings: Bool
-    @Binding var showExport: Bool
+    let onExport: () -> Void
     @State private var picking = false
     @State private var pickingPhotos = false
     @State private var photos: [PhotosPickerItem] = []
@@ -261,7 +283,7 @@ private struct Controls: View {
                     .prominent(glass: true)
                     .disabled(!idle || model.device == nil)
                     .accessibilityLabel("Scan a page")
-                    tool("Export", "square.and.arrow.down", enabled: hasPages) { showExport = true }
+                    tool("Export", "square.and.arrow.down", enabled: hasPages, action: onExport)
                     tool("Print", "printer", enabled: hasPages && idle) { model.printScan() }
                 }
                 .padding(6)
@@ -335,6 +357,7 @@ private struct PageCell: View {
     let page: Page
     let fresh: Bool
     let dropHere: Bool
+    let picked: Bool?
     let onOpen: () -> Void
     let onTools: () -> Void
     let onMove: ((Int) -> Void)?
@@ -345,11 +368,20 @@ private struct PageCell: View {
             Button(action: onOpen) {
                 Paper(fresh: fresh) { FileImage(path: page.path, width: 420) }
                     .aspectRatio(CGFloat(page.w) / CGFloat(max(page.h, 1)), contentMode: .fit)
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: dropHere ? 3 : 0).padding(-4))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.accentColor, lineWidth: dropHere || picked == true ? 3 : 0).padding(-4))
+                    .overlay(alignment: .topTrailing) {
+                        if let picked {
+                            Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                                .font(.title2)
+                                .foregroundStyle(picked ? Color.white : Color.secondary, picked ? Color.accentColor : Color.clear)
+                                .padding(8)
+                        }
+                    }
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Page \(index + 1)")
             .accessibilityValue("\(page.dpi) dpi")
+            .accessibilityAddTraits(picked == true ? .isSelected : [])
             .accessibilityActions {
                 if let onMove, index > 0 { Button("Move earlier") { onMove(index - 1) } }
                 if let onMove, index < last { Button("Move later") { onMove(index + 1) } }
@@ -453,7 +485,7 @@ private struct ExportSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var opts: ExportOpts?
     @State private var limit = ""
-    @State private var pages = ""
+    @State var pages: String
 
     var body: some View {
         let partial = !pages.trimmingCharacters(in: .whitespaces).isEmpty
