@@ -3,9 +3,9 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
   import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/svelte/menu";
-  import { api, fileImg, size, type Saved } from "./api";
+  import { api, fileImg, size, type SessionView, type Saved } from "./api";
 
-  let { onprint }: { onprint: (path: string) => void } = $props();
+  let { onprint, onedit, working = $bindable(false) }: { working?: boolean; onedit: (s: SessionView) => void; onprint: (path: string) => void } = $props();
   import ShrinkDialog from "./ShrinkDialog.svelte";
   import Viewer from "./Viewer.svelte";
 
@@ -16,6 +16,16 @@
   let renaming = $state<string | null>(null);
   let draft = $state("");
   let error = $state("");
+
+  let chosen = $state<string[]>([]);
+
+  async function edit(paths: string[]) {
+    working = true;
+    error = "";
+    try { onedit(await api.editFiles(paths)); }
+    catch (e) { error = String(e); }
+    finally { working = false; }
+  }
 
   async function share(path: string, e: MouseEvent) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -60,7 +70,8 @@
   }
 
   async function load() {
-    items = await api.library();
+    try { items = await api.library(); } catch (e) { error = String(e); return; }
+    chosen = chosen.filter(path => items.some(i => i.path === path));
   }
   onMount(load);
 
@@ -87,11 +98,16 @@
   <header class="topbar">
     <h1>Saved scans</h1>
     <span class="grow"></span>
+    {#if chosen.length}
+      <button disabled={working} onclick={() => edit(chosen)} title="Create a draft in the order you selected the files">{chosen.length === 1 ? "Edit as copy" : `Merge ${chosen.length} in order`}</button>
+      <button class="ghost" disabled={working} onclick={() => chosen = []}>Clear</button>
+    {/if}
     <search><input class="search" type="search" aria-label="Search saved scans" placeholder="Search" bind:value={filter} spellcheck="false" /></search>
     <button onclick={pickPdf}>Shrink a PDF…</button>
   </header>
   <div class="library">
 
+  {#if working}<p class="muted" role="status">Creating a new draft…</p>{/if}
   {#if error}<p role="alert" class="error small">{error}</p>{/if}
   {#if !items.length}
     <p class="muted">Nothing exported yet. Exported PDFs and images show up here.</p>
@@ -105,7 +121,8 @@
       </div>
       <ul>
         {#each files as f (f.path)}
-          <li class="card">
+          <li class="card" inert={working}>
+            <label class="pick"><input type="checkbox" checked={chosen.includes(f.path)} onchange={e => chosen = e.currentTarget.checked ? [...chosen, f.path] : chosen.filter(p => p !== f.path)} aria-label="Select {f.name}" disabled={working} /></label>
             <button class="thumb" onclick={() => (viewing = f.path)} title="Preview" aria-label="Preview {f.name}">
               <span class="spinner" aria-hidden="true"></span>
               <img src={fileImg(f.path, 0, 240)} alt="" loading="lazy" onload={(e) => e.currentTarget.classList.add("loaded")} />
@@ -119,6 +136,7 @@
               {/if}
               <div class="muted small">{size(f.bytes)}, {when(f.modified)}</div>
               <div class="tools">
+                {#if chosen.includes(f.path)}<strong class="small">#{chosen.indexOf(f.path) + 1}</strong>{/if}
                 <button class="ghost" aria-label="Preview {f.name}" onclick={() => (viewing = f.path)}>Preview</button>
                 <button class="ghost" aria-label="Print {f.name}" onclick={() => onprint(f.path)} title="Open in Print">Print</button>
                 <button class="ghost" aria-label="Share {f.name}" onclick={(e) => share(f.path, e)} title="AirDrop, Mail, Messages…">Share</button>
@@ -127,6 +145,7 @@
                     <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3" /><circle cx="8" cy="8" r="1.3" /><circle cx="12.5" cy="8" r="1.3" /></svg>
                   </MenuTrigger>
                   <MenuContent class="menu card" align="start" sideOffset={4} finalFocus={() => (renaming === f.path ? document.querySelector<HTMLElement>("input.rename") : null)}>
+                    <MenuItem disabled={working} onSelect={() => edit([f.path])}>Edit as copy</MenuItem>
                     <MenuItem onSelect={() => openPath(f.path)}>Open</MenuItem>
                     <MenuItem onSelect={() => revealItemInDir(f.path)}>Show in Finder</MenuItem>
                     {#if isPdf(f.path)}<MenuItem onSelect={() => (shrinking = f.path)}>Shrink…</MenuItem>{/if}
@@ -153,13 +172,15 @@
 {/if}
 
 <style>
+  .topbar { flex-wrap: wrap; padding-block: 6px; }
   .library { padding: 16px 20px 40px; display: grid; gap: 22px; align-content: start; overflow: auto; }
   .search { width: 200px; }
   .group { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
   .small { font-size: 0.75rem; }
   .link { color: var(--accent); padding: 0; min-height: 0; border: none; background: none; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
-  li { display: grid; grid-template-columns: 56px 1fr; gap: 12px; padding: 10px; }
+  .pick { align-self: center; }
+  li { display: grid; grid-template-columns: auto 56px minmax(0, 1fr); gap: 12px; padding: 10px; }
   .thumb { height: auto; padding: 0; aspect-ratio: 210 / 297; background: var(--paper); border: none; box-shadow: 0 0 0 1px var(--line-strong); border-radius: 2px; overflow: hidden; }
   .thumb { position: relative; display: grid; place-items: center; }
   .thumb > * { grid-area: 1 / 1; }

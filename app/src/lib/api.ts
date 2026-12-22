@@ -24,7 +24,7 @@ export type Inks = "Black" | "Colour" | "All";
 export type Strength = "Normal" | "Strong" | "Strongest" | "Special";
 export interface PrinterStatus { model: string; state: string; reasons: string[]; ink: Ink[] }
 export interface DeviceStatus { scanner: string; printer: PrinterStatus | null }
-export interface Draft { name: string; pages: number; modified: number }
+export interface Draft { preview?: string | null; name: string; pages: number; modified: number }
 export interface ExportOpts {
   color: boolean; share: boolean; print: boolean; images: boolean;
   cleanup: boolean; open_pdf: boolean; open_folder: boolean;
@@ -84,6 +84,7 @@ export const api = {
   savePreset: (name: string) => invoke<Preset[]>("save_preset", { name }),
   deletePreset: (name: string) => invoke<Preset[]>("delete_preset", { name }),
   scanA4: (slot: Slot = {}) => invoke<PageResult>("scan_a4", slot),
+  editFiles: (paths: string[]) => invoke<SessionView>("edit_files", { paths }),
   importFiles: (paths: string[], at?: number) => invoke<PageResult>("import_files", { paths, at }),
   scanTop: () => invoke<TopHalf>("scan_top"),
   scanBottom: (top: TopHalf, slot: Slot = {}) => invoke<PageResult>("scan_bottom", { top, ...slot }),
