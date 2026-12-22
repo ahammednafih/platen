@@ -5,6 +5,7 @@
   import AdjustDialog from "./AdjustDialog.svelte";
   import CropDialog from "./CropDialog.svelte";
   import LongPageWizard from "./LongPageWizard.svelte";
+  import PassportWizard from "./PassportWizard.svelte";
   import PageTools from "./PageTools.svelte";
   import ReviewDialog from "./ReviewDialog.svelte";
   import LayoutDialog from "./LayoutDialog.svelte";
@@ -82,6 +83,7 @@
   let now = $state(Date.now());
   let log = $state<{ ok: boolean; text: string } | null>(null);
   let wizard = $state<{ replace?: number } | null>(null);
+  let passport = $state(false);
   let preview = $state<number | null>(null);
   let adjusting = $state<number | null>(null);
   let cropping = $state<number | null>(null);
@@ -391,6 +393,7 @@
       <MenuTrigger disabled={!!busy}>More ▾</MenuTrigger>
       <MenuContent class="menu card" align="end" sideOffset={4}>
         <MenuItem disabled={!connected} onSelect={() => wizard = {}}>Long page…</MenuItem>
+        <MenuItem disabled={!connected} onSelect={() => passport = true}>Passport…</MenuItem>
         <MenuSeparator />
         <MenuItem disabled={chosen.length !== 1} onSelect={() => tool = "markup"}>Mark up…</MenuItem>
         <MenuItem disabled={chosen.length !== 1} onSelect={() => tool = "perspective"}>Correct perspective…</MenuItem>
@@ -529,6 +532,14 @@
     at={chosen.length ? chosen[chosen.length - 1] + 1 : undefined}
     onclose={() => layout = null} onadd={r => { layout = null; landed(r); }}
     onprint={path => { layout = null; onprint(path, true); }} />
+{/if}
+
+{#if passport}
+  <PassportWizard
+    at={insertAt}
+    oncancel={() => (passport = false)}
+    ondone={(r) => { passport = false; landed(r); }}
+  />
 {/if}
 
 {#if split && selected !== null}

@@ -14,6 +14,7 @@ pub mod maintenance;
 pub mod native;
 pub mod ocr;
 pub mod pages;
+pub mod passport;
 pub mod pdf;
 pub mod pdfedit;
 pub mod presets;
