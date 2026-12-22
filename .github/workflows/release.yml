@@ -1,5 +1,5 @@
 # Push a tag like v0.3.0 to build the apps and publish a GitHub release with the .dmg, the CLI and the Android APK.
-# With the PLAY_TRACK repository variable set (e.g. internal), the Android bundle also goes to that Google Play track.
+# With the PLAY_TRACK repository variable set (e.g. internal,production), the Android bundle also goes to those Google Play tracks.
 # Tests run in CI on main, not here; the release stops if CI hasn't passed on the tagged commit.
 # If a tag's run gets stuck, start it by hand: Actions → Release → Run workflow, with the tag.
 name: Release
@@ -117,8 +117,8 @@ jobs:
           releaseFiles: bundle/bundle/release/app-release.aab
           mappingFile: bundle/mapping/release/mapping.txt
           releaseName: ${{ env.TAG }}
-          track: ${{ vars.PLAY_TRACK }}
-          status: ${{ vars.PLAY_TRACK == 'production' && 'draft' || 'completed' }}
+          tracks: ${{ vars.PLAY_TRACK }}
+          status: completed
           whatsNewDirectory: whatsnew
 
   release:
