@@ -1,17 +1,17 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
   import { api, type Exported, type ExportOpts } from "./api";
   import Modal from "./Modal.svelte";
 
-  let { pages, onclose, onended }: { pages: number; onclose: () => void; onended: () => void } = $props();
+  let { pages, initialRange = "", onclose, onended }: { pages: number; initialRange?: string; onclose: () => void; onended: () => void } = $props();
 
   let opts = $state<ExportOpts | null>(null);
   let busy = $state(false);
   let error = $state("");
   let done = $state<Exported | null>(null);
   let langs = $state<string[] | null>(null);
-  let ranges = $state("");
+  let ranges = $state(untrack(() => initialRange));
   const partial = $derived(ranges.trim() !== "");
 
   onMount(async () => {
@@ -60,7 +60,7 @@
   const base = (f: string) => f.split("/").pop();
 </script>
 
-<Modal label="Export" {onclose} dismissible={!busy}>
+<Modal label="Export" onclose={finish} dismissible={!busy}>
   <div class="card dialog">
     {#if done}
       <h2>Saved {done.files.length} {done.files.length === 1 ? "file" : "files"}</h2>

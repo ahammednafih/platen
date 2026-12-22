@@ -102,7 +102,7 @@ impl Session {
     /// Unique file stem for a new scan.
     pub fn new_stem() -> String {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-        format!("{}", t.as_millis())
+        format!("{}", t.as_nanos())
     }
 
     /// The pages as they are now, in one PDF at `out`, for printing without exporting first.
@@ -339,7 +339,7 @@ const WHITEN_GAMMA: f32 = 1.5;
 /// Brightness of the paper around each pixel: shrink the page, spread the bright values over ink
 /// (a max filter), blur, and scale back up. Large dark areas (stamps, photos) are floored against
 /// the page's overall paper level so they stay dark instead of being "corrected" to white.
-fn paper_map(gray: &GrayImage) -> GrayImage {
+pub(crate) fn paper_map(gray: &GrayImage) -> GrayImage {
     let (w, h) = gray.dimensions();
     // ~72 px across whatever the resolution, so the 5-px spread covers about 7% of the page width:
     // wide enough to see past tape marks and fold shadows, at preview size and at 600 dpi alike.

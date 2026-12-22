@@ -5,7 +5,7 @@ use crate::pdf::jpeg_info;
 use crate::render;
 use crate::session::{self, Kind, Page, Session};
 use crate::stitch;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use image::ImageDecoder;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -160,7 +160,7 @@ pub fn fill_page(dir: &Path, page: &Page, mode: Fill) -> Result<Captured> {
     let mut img = session::load_rgb(&dir.join("pages").join(&page.file))?;
     let n = fill::fill_holes(&mut img, mode);
     if n == 0 {
-        bail!("no torn or cut areas found");
+        return Err(crate::pages::Unchanged("no torn or cut areas found").into());
     }
     let mut page = page.clone();
     page.file = format!("{}.jpg", Session::new_stem());

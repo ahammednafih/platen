@@ -1,8 +1,11 @@
 <script lang="ts">
-  import { api, img, mm, type Page, type PageText } from "./api";
+  import { api, img, mm, type Edit, type Page, type PageText } from "./api";
   import Modal from "./Modal.svelte";
 
-  let { pages, index = $bindable(), onclose }: { pages: Page[]; index: number; onclose: () => void } = $props();
+  let { pages, index = $bindable(), onclose, onedit, oncrop, onadjust, onundo, canUndo, busy, message }: {
+    pages: Page[]; index: number; onclose: () => void; onedit: (edit: Edit) => void; oncrop: () => void;
+    onadjust: () => void; onundo: () => void; canUndo: boolean; busy: boolean; message: string;
+  } = $props();
 
   const page = $derived(pages[index]);
 
@@ -71,11 +74,17 @@
   const selecting = () => !!window.getSelection()?.toString();
 
   function onkey(e: KeyboardEvent) {
-    if (e.metaKey) return; // leave ⌘C to the browser
+    if (busy) return;
+    if (e.metaKey) {
+      if (e.key === "z" && canUndo) { e.preventDefault(); onundo(); }
+      return;
+    }
+    if (e.key === " " && e.target instanceof HTMLButtonElement) return;
     if (e.key === " " && !textMode) onclose();
     else if (e.key === "+" || e.key === "=") setZoom(zoom * 1.5);
     else if (e.key === "-") setZoom(zoom / 1.5);
     else if (e.key === "0") setZoom(1);
+    else if (e.key === "r" || e.key === "R") onedit(e.shiftKey ? "RotateLeft" : "RotateRight");
     else if (e.key === "t" || e.key === "T") textMode = !textMode;
     else if (zoom > 1 && e.key.startsWith("Arrow")) return; // arrows scroll the zoomed page
     else if (e.key === "ArrowRight" || e.key === "ArrowDown") index = Math.min(pages.length - 1, index + 1);
@@ -110,18 +119,27 @@
     </div>
     </div>
     <div class="bar">
+      <button class="ghost small" disabled={busy || !index} aria-label="Previous page" onclick={() => index--}>‹</button>
       <span class="caption">Page {index + 1} of {pages.length}, {mm(page).join(" × ")} mm, {page.dpi} dpi</span>
+      <button class="ghost small" disabled={busy || index + 1 === pages.length} aria-label="Next page" onclick={() => index++}>›</button>
       <span class="zoom">
         <button class="ghost small" onclick={() => setZoom(zoom / 1.5)} disabled={zoom <= 1} title="Zoom out (−)" aria-label="Zoom out">−</button>
         <button class="ghost small pct" onclick={() => setZoom(1)} title="Fit to window (0)">{zoom === 1 ? "Fit" : `${Math.round(zoom * 100)}%`}</button>
         <button class="ghost small" onclick={() => setZoom(zoom * 1.5)} disabled={zoom >= 8} title="Zoom in (+), or pinch" aria-label="Zoom in">+</button>
       </span>
+      <button class="ghost small" disabled={busy} onclick={() => onedit("RotateLeft")} aria-label="Rotate left">↶</button>
+      <button class="ghost small" disabled={busy} onclick={() => onedit("RotateRight")} aria-label="Rotate right">↷</button>
+      <button class="ghost small" disabled={busy} onclick={oncrop}>Crop</button>
+      <button class="ghost small" disabled={busy} onclick={onadjust}>Adjust</button>
+      <button class="ghost small" disabled={busy} onclick={() => onedit("Straighten")}>Straighten</button>
+      <button class="ghost small" disabled={busy || !canUndo} onclick={onundo}>Undo</button>
       <button class="ghost small" class:on={textMode} aria-pressed={textMode} onclick={() => (textMode = !textMode)} title="Select text on the page (T)">
         {#if reading}<span class="spinner"></span>Reading text{:else}Text{/if}
       </button>
       {#if textMode && text}
         <button class="ghost small" onclick={copyAll} disabled={!text.text}>{copied ? "Copied" : text.text ? "Copy all text" : "No text found"}</button>
       {/if}
+      {#if message}<span class="caption" role="status">{message}</span>{/if}
       {#if error}<span class="err" role="alert">{error}</span>{/if}
       <button class="ghost small" onclick={onclose}>Close</button>
     </div>
@@ -132,7 +150,7 @@
 <style>
   .backdrop {
     position: fixed; inset: 0; z-index: 20; background: rgb(10 10 10 / 88%);
-    display: grid; grid-template-rows: 1fr auto; place-items: center; padding: 24px; gap: 12px;
+    display: grid; grid-template-rows: minmax(0, 1fr) auto; place-items: center; padding: 24px; gap: 12px;
   }
   /* The frame centres with auto margins, so a zoomed page scrolls to every edge instead of clipping. */
   .stage { display: flex; width: 100%; height: 100%; min-height: 0; overflow: auto; }

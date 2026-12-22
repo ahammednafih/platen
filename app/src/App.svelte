@@ -21,6 +21,7 @@
   let connected = $state(false);
   let session = $state<SessionView | null>(null);
   let exporting = $state(false);
+  let exportRange = $state("");
   let printLocked = $state(false);
   let working = $state(false);
   const locked = $derived(printLocked || working);
@@ -147,7 +148,7 @@
       <div class="with-pane">
         <div class="col">
           {#if session}
-            <ScanScreen bind:session {connected} {press} onpressed={() => (press = null)} onprint={(p) => { toPrint = [p]; view = "print"; }} onexport={() => (exporting = true)} onclose={close} />
+            <ScanScreen bind:working bind:session {connected} {press} onpressed={() => (press = null)} onprint={(p, size) => { actual = !!size; toPrint = [p]; view = "print"; }} onexport={range => { exportRange = range; exporting = true; }} onclose={close} />
           {:else}
             <Start onopen={(s) => (session = s)} />
           {/if}
@@ -166,7 +167,7 @@
 
 {#if exporting && session}
   <ExportDialog
-    pages={session.pages.length}
+    pages={session.pages.length} initialRange={exportRange}
     onclose={() => (exporting = false)}
     onended={() => { exporting = false; session = null; }}
   />

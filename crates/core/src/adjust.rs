@@ -2,7 +2,7 @@
 use crate::capture::{Captured, black_and_white};
 use crate::fill::{self, Fill};
 use crate::session::{self, Page, Session};
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use image::{DynamicImage, GrayImage, Rgb, RgbImage, imageops};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,8 @@ pub enum Edit {
     RotateRight,
     Rotate180,
     Straighten,
+    FineTune { degrees: f32, brightness: f32, contrast: f32 },
+    Cleanup,
     /// Trim to the paper, found from the dark lid around it.
     Crop,
     /// Keep a rectangle, in fractions of the page (0..=1) from the top-left.
@@ -55,7 +57,7 @@ pub fn edit_page(dir: &Path, page: &Page, edit: Edit) -> Result<Captured> {
 }
 
 fn back_to_colour(pages: &Path, page: &Page) -> Result<Captured> {
-    let file = page.color.clone().context("this page has no colour version")?;
+    let file = page.color.clone().ok_or(crate::pages::Unchanged("this page has no colour version"))?;
     let (w, h) = image::image_dimensions(pages.join(&file))?;
     Ok(Captured { page: Page { file, w, h, color: None, ..page.clone() }, note: "back to colour".into() })
 }
@@ -80,10 +82,32 @@ pub fn apply(img: RgbImage, edit: Edit) -> Result<(RgbImage, String)> {
         Edit::RotateLeft => (imageops::rotate270(&img), "rotated left".into()),
         Edit::RotateRight => (imageops::rotate90(&img), "rotated right".into()),
         Edit::Rotate180 => (imageops::rotate180(&img), "turned upside down".into()),
+        Edit::FineTune { degrees, brightness, contrast } => {
+            let tilted = if degrees == 0.0 { img } else { rotate(&img, degrees.clamp(-15.0, 15.0), paper(&img)) };
+            (levels(tilted, brightness, contrast), "adjusted".into())
+        }
+        Edit::Cleanup => {
+            let mut clean = img;
+            if let Some((x, y, w, h)) = lid_bounds(&clean) {
+                if w > clean.width() / 2 && h > clean.height() / 2 {
+                    clean = imageops::crop_imm(&clean, x, y, w, h).to_image();
+                }
+            }
+            let deg = skew(&clean);
+            if deg.abs() >= 0.05 {
+                clean = rotate(&clean, -deg, paper(&clean));
+            }
+            let field = session::paper_map(&imageops::grayscale(&clean));
+            for (pixel, bg) in clean.pixels_mut().zip(field.pixels()) {
+                let white = bg[0].clamp(140, 248) as u32;
+                pixel.0 = pixel.0.map(|v| (v as u32 * 255 / white).min(255) as u8);
+            }
+            (clean, "cleaned background and straightened".into())
+        }
         Edit::Straighten => {
             let deg = skew(&img);
             if deg.abs() < 0.05 {
-                bail!("already straight");
+                return Err(crate::pages::Unchanged("already straight").into());
             }
             let bg = paper(&img);
             (rotate(&img, -deg, bg), format!("straightened by {:.1}°", -deg))
@@ -106,7 +130,7 @@ pub fn apply(img: RgbImage, edit: Edit) -> Result<(RgbImage, String)> {
             let mut img = img;
             let n = despeckle(&mut img, dpi);
             if n == 0 {
-                bail!("no stray specks found");
+                return Err(crate::pages::Unchanged("no stray specks found").into());
             }
             (img, format!("removed {n} {}", if n == 1 { "speck" } else { "specks" }))
         }
@@ -365,6 +389,15 @@ mod tests {
             }
         }
         img
+    }
+
+    #[test]
+    fn cleanup_levels_shadows_without_erasing_ink() {
+        let mut img = RgbImage::from_fn(320, 200, |x, _| Rgb([170 + (x / 4) as u8; 3]));
+        img.put_pixel(41, 99, Rgb([18; 3]));
+        let (out, _) = apply(img, Edit::Cleanup).unwrap();
+        assert!(out.get_pixel(41, 55)[0] > 235);
+        assert!(out.get_pixel(41, 99)[0] < 40);
     }
 
     #[test]
