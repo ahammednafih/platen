@@ -115,6 +115,36 @@ impl Session {
         pdf::write(out, &pages)
     }
 
+    /// Use the export codecs on up to three evenly spaced pages. OCR and final recompression
+    /// vary by document, so the caller shows estimates before applying a size limit.
+    pub fn estimate(&self, o: ExportOpts, ranges: &str) -> Result<[u64; 3]> {
+        let pages = crate::sheet::pick(ranges, self.pages.len())?;
+        let count = pages.len();
+        let samples = count.min(3);
+        let mut sizes = [0u64; 3];
+        if count == 0 { bail!("Choose at least one page"); }
+        if o.color {
+            for &i in &pages {
+                sizes[0] += std::fs::metadata(self.page_path(&self.pages[i]))?.len();
+            }
+        }
+        if o.share || o.print {
+            for n in 0..samples {
+                let page = &self.pages[pages[n * (count - 1) / (samples - 1).max(1)]];
+                let (a, b) = derive(&std::fs::read(self.page_path(page))?, page.dpi, o.share, o.print)?;
+                if o.share { sizes[1] += a.data.len() as u64; }
+                if o.print { sizes[2] += b.data.len() as u64; }
+            }
+            for size in &mut sizes[1..] {
+                *size = *size * count as u64 / samples as u64;
+            }
+        }
+        for size in sizes.iter_mut().filter(|s| **s > 0) {
+            *size += 300 + count as u64 * if o.searchable { 4600 } else { 600 };
+        }
+        Ok(sizes)
+    }
+
     /// Write the selected outputs; optionally delete the working scans.
     /// Returns the files written.
     pub fn export(&mut self, o: ExportOpts) -> Result<Vec<PathBuf>> {
@@ -410,7 +440,14 @@ mod tests {
         s.save().unwrap();
 
         let opts = ExportOpts { color: false, share: true, print: true, images: true, cleanup: true, open_pdf: false, open_folder: false, max_mb: None, searchable: false };
+        let estimate = s.estimate(opts, "1").unwrap();
+        assert_eq!(estimate[0], 0);
+        assert!(s.estimate(opts, "2").is_err());
+        assert!(s.estimate(ExportOpts { searchable: true, ..opts }, "").unwrap()[1] > estimate[1]);
         let files = s.export(opts).unwrap();
+        for (path, bytes) in files.iter().take(2).zip(&estimate[1..]) {
+            assert!(path.metadata().unwrap().len().abs_diff(*bytes) < 512);
+        }
 
         let names: Vec<_> = files.iter().map(|f| f.file_name().unwrap().to_string_lossy().into_owned()).collect();
         let n = &s.name;

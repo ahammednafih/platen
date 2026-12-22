@@ -299,6 +299,16 @@ pub async fn edit_files(st: State<'_, AppState>, paths: Vec<PathBuf>) -> Res<Ses
     Ok(v)
 }
 
+#[tauri::command]
+pub async fn estimate_export(st: State<'_, AppState>, opts: ExportOpts, ranges: String) -> Res<[u64; 3]> {
+    let s = {
+        let guard = st.session.lock().unwrap();
+        let s = guard.as_ref().ok_or("No session open")?;
+        Session { name: s.name.clone(), dir: s.dir.clone(), pages: s.pages.clone(), dirty: false }
+    };
+    blocking(move || s.estimate(opts, &ranges)).await
+}
+
 /// Add every page of the picked PDFs and images at `at` (else at the end), as one undo step.
 #[tauri::command]
 pub async fn import_files(st: State<'_, AppState>, paths: Vec<PathBuf>, at: Option<usize>) -> Res<PageResult> {
