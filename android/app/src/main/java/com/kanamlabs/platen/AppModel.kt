@@ -11,6 +11,7 @@ import com.kanamlabs.platen.core.DeviceStatus
 import com.kanamlabs.platen.core.Draft
 import com.kanamlabs.platen.core.Edit
 import com.kanamlabs.platen.core.ExportOpts
+import com.kanamlabs.platen.core.PageAction
 import com.kanamlabs.platen.core.PageResult
 import com.kanamlabs.platen.core.PlatenException
 import com.kanamlabs.platen.core.Preset
@@ -53,7 +54,11 @@ data class AppState(
     val current: String? = null,
     val searching: Boolean = false,
     val keepDays: Int = 0,
-)
+    val selection: Set<String>? = null,
+) {
+    val chosen: List<Int> get() = session?.pages.orEmpty().indices.filter { selection?.contains(session!!.pages[it].file) == true }
+    val chosenRange: String get() = chosen.joinToString(", ") { "${it + 1}" }
+}
 
 class AppModel(app: Application) : AndroidViewModel(app) {
     private val platenApp = app as PlatenApp
@@ -217,7 +222,21 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun busy(label: String?) = _state.update { it.copy(busy = label) }
 
-    private fun show(v: SessionView?) = _state.update { it.copy(session = v, drafts = platen.drafts()) }
+    private fun show(v: SessionView?) = _state.update { it.copy(session = v, drafts = platen.drafts(), selection = it.selection.takeIf { v?.pages?.isNotEmpty() == true }) }
+
+    fun select(files: Set<String>?) = _state.update { it.copy(selection = files) }
+
+    fun toggle(file: String) = _state.update { s -> s.copy(selection = s.selection?.let { if (file in it) it - file else it + file }) }
+
+    fun change(action: PageAction, indices: List<Int> = _state.value.chosen) {
+        if (indices.isEmpty()) return
+        val before = _state.value
+        work("Working", { platen.changePages(indices.map { it.toUInt() }, action) }) { v ->
+            show(v)
+            select(if (before.selection != null && v.pages.size == before.session?.pages?.size) indices.map { v.pages[it].file }.toSet() else null)
+            say("${indices.size} ${if (indices.size == 1) "page" else "pages"} changed")
+        }
+    }
 
     private fun placed(r: PageResult) {
         _state.update { it.copy(fresh = r.session.pages.getOrNull(r.index.toInt())?.file) }

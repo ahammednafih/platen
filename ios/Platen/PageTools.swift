@@ -10,6 +10,8 @@ struct PageTools: View {
     let onView: () -> Void
     @State private var cropping = false
     @State private var levels = false
+    @State private var perspective = false
+    @State private var splitting = false
 
     var body: some View {
         NavigationStack {
@@ -28,9 +30,12 @@ struct PageTools: View {
                     tool("Straighten", "level") { model.edit(index, .straighten) }
                     tool("Trim to paper", "crop") { model.edit(index, .crop) }
                     tool("Crop…", "crop.rotate", close: false) { cropping = true }
+                    tool("Correct perspective…", "skew", close: false) { perspective = true }
+                    tool("Split…", "rectangle.split.2x1", close: false) { splitting = true }
                 }
                 Section("Clean up") {
-                    tool("Brightness and contrast…", "sun.max", close: false) { levels = true }
+                    tool("Auto clean", "wand.and.stars") { model.edit(index, .cleanup) }
+                    tool("Adjust…", "sun.max", close: false) { levels = true }
                     tool("Remove specks", "sparkles") { model.edit(index, .despeckle(dpi: page.dpi)) }
                     tool("Fill torn edges", "square.dashed") { model.fill(index) }
                 }
@@ -44,6 +49,8 @@ struct PageTools: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", systemImage: "checkmark") { dismiss() } } }
             .navigationDestination(isPresented: $cropping) { CropView(page: page, index: index) { dismiss() } }
+            .navigationDestination(isPresented: $perspective) { PerspectiveView(page: page, index: index) { dismiss() } }
+            .navigationDestination(isPresented: $splitting) { SplitView(page: page, indices: [index]) { dismiss() } }
             .navigationDestination(isPresented: $levels) { LevelsView(page: page, index: index) { dismiss() } }
         }
         .presentationDetents([.medium, .large])
@@ -216,13 +223,14 @@ private struct LevelsView: View {
     @State private var preview: UIImage?
     @State private var brightness: Double = 1
     @State private var contrast: Double = 1
+    @State private var degrees: Double = 0
     private static let context = CIContext()
 
     var body: some View {
         Form {
             Section {
                 if let preview {
-                    Image(uiImage: preview).resizable().aspectRatio(contentMode: .fit).frame(maxWidth: .infinity)
+                    Image(uiImage: preview).resizable().aspectRatio(contentMode: .fit).rotationEffect(.degrees(degrees)).clipped().frame(maxWidth: .infinity)
                 }
             }
             Section {
@@ -236,20 +244,26 @@ private struct LevelsView: View {
                     Slider(value: $contrast, in: 0.5...2) { Text("Contrast") }
                         .accessibilityValue("\(Int((contrast * 100).rounded())) percent")
                 }
+                VStack(alignment: .leading) {
+                    Text("Angle \(degrees.formatted(.number.precision(.fractionLength(1))))°").accessibilityHidden(true)
+                    Slider(value: $degrees, in: -15...15, step: 0.1) { Text("Angle") }
+                        .accessibilityValue("\(degrees.formatted(.number.precision(.fractionLength(1)))) degrees")
+                }
                 Button("Reset") {
                     brightness = 1
                     contrast = 1
+                    degrees = 0
                 }
             }
         }
-        .navigationTitle("Brightness and contrast")
+        .navigationTitle("Adjust")
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Apply") {
-                    model.edit(index, .levels(brightness: Float(brightness), contrast: Float(contrast)))
+                    model.edit(index, .fineTune(degrees: Float(degrees), brightness: Float(brightness), contrast: Float(contrast)))
                     done()
                 }
-                .disabled(brightness == 1 && contrast == 1)
+                .disabled(brightness == 1 && contrast == 1 && degrees == 0)
             }
         }
         .task {

@@ -45,6 +45,7 @@ final class AppModel {
     var files: [SavedFile] = []
     var accent: Accent
     var fresh: String?
+    var selection: Set<String>?
     var printers: [SavedPrinter]
     var current: String?
     var searching = false
@@ -233,7 +234,28 @@ final class AppModel {
 
     // MARK: Scanning
 
+    var chosen: [Int] {
+        guard let selection, let pages = session?.pages else { return [] }
+        return pages.indices.filter { selection.contains(pages[$0].file) }
+    }
+
+    var chosenRange: String { chosen.map { "\($0 + 1)" }.joined(separator: ", ") }
+
+    func change(_ action: PageAction, _ indices: [Int]? = nil) {
+        let platen = platen
+        let targets = indices ?? chosen
+        guard !targets.isEmpty else { return }
+        let count = session?.pages.count
+        let selecting = selection != nil
+        work("Working", { try platen.changePages(indices: targets.map(UInt32.init), action: action) }) { v in
+            self.show(v)
+            self.selection = selecting && v.pages.count == count ? Set(targets.map { v.pages[$0].file }) : nil
+            self.say("\(plural(targets.count, "page")) changed")
+        }
+    }
+
     private func show(_ v: SessionView?) {
+        if v == nil || v?.pages.isEmpty == true { selection = nil }
         session = v
         drafts = platen.drafts()
     }
@@ -362,9 +384,9 @@ final class AppModel {
         }
     }
 
-    func printScan() {
+    func printScan(pages: String = "") {
         let platen = platen
-        work("Making a PDF", { try platen.scanToPdf() }) { path in
+        work("Making a PDF", { try platen.scanToPdf(pages: pages) }) { path in
             self.printFiles = [URL(fileURLWithPath: path)]
             self.tab = .print
         }

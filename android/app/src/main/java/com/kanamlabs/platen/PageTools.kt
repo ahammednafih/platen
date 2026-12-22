@@ -39,7 +39,10 @@ import androidx.compose.material.icons.automirrored.outlined.RotateLeft
 import androidx.compose.material.icons.automirrored.outlined.RotateRight
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Autorenew
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BrightnessMedium
+import androidx.compose.material.icons.outlined.Transform
+import androidx.compose.material.icons.outlined.VerticalSplit
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.CropFree
@@ -69,7 +72,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -77,6 +82,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
@@ -89,6 +95,8 @@ import kotlinx.coroutines.withContext
 fun PageTools(model: AppModel, page: Page, index: Int, count: Int, onView: () -> Unit, onDismiss: () -> Unit) {
     var cropping by remember { mutableStateOf(false) }
     var levels by remember { mutableStateOf(false) }
+    var perspective by remember { mutableStateOf(false) }
+    var splitting by remember { mutableStateOf(false) }
     val act = { block: () -> Unit -> block(); onDismiss() }
     Sheet(onDismiss) {
         Text("Page ${index + 1}", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
@@ -106,9 +114,12 @@ fun PageTools(model: AppModel, page: Page, index: Int, count: Int, onView: () ->
             OptionRow(Icons.Outlined.Straighten, "Straighten") { act { model.edit(index, Edit.Straighten) } }
             OptionRow(Icons.Outlined.Crop, "Trim to paper") { act { model.edit(index, Edit.Crop) } }
             OptionRow(Icons.Outlined.CropFree, "Crop…") { cropping = true }
+            OptionRow(Icons.Outlined.Transform, "Correct perspective…") { perspective = true }
+            OptionRow(Icons.Outlined.VerticalSplit, "Split…") { splitting = true }
         }
         OptionGroup("Clean up") {
-            OptionRow(Icons.Outlined.BrightnessMedium, "Brightness and contrast…") { levels = true }
+            OptionRow(Icons.Outlined.AutoAwesome, "Auto clean") { act { model.edit(index, Edit.Cleanup) } }
+            OptionRow(Icons.Outlined.BrightnessMedium, "Adjust…") { levels = true }
             OptionRow(Icons.Outlined.AutoFixHigh, "Remove specks") { act { model.edit(index, Edit.Despeckle(page.dpi)) } }
             OptionRow(Icons.Outlined.FormatColorFill, "Fill torn edges") { act { model.fill(index) } }
         }
@@ -119,6 +130,8 @@ fun PageTools(model: AppModel, page: Page, index: Int, count: Int, onView: () ->
         }
     }
     if (cropping) CropDialog(model, page, index, onDismiss = { cropping = false }, onDone = { cropping = false; onDismiss() })
+    if (perspective) PerspectiveDialog(model, page, index, onDismiss = { perspective = false }, onDone = { perspective = false; onDismiss() })
+    if (splitting) SplitDialog(model, page, listOf(index), onDismiss = { splitting = false }, onDone = { splitting = false; onDismiss() })
     if (levels) LevelsDialog(model, page, index, onDismiss = { levels = false }, onDone = { levels = false; onDismiss() })
 }
 
@@ -245,9 +258,10 @@ private fun LevelsDialog(model: AppModel, page: Page, index: Int, onDismiss: () 
     val bitmap = pageBitmap(page)
     var brightness by remember { mutableFloatStateOf(1f) }
     var contrast by remember { mutableFloatStateOf(1f) }
+    var degrees by remember { mutableFloatStateOf(0f) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Brightness and contrast") },
+        title = { Text("Adjust") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 bitmap?.let {
@@ -255,20 +269,22 @@ private fun LevelsDialog(model: AppModel, page: Page, index: Int, onDismiss: () 
                         it.asImageBitmap(), null,
                         colorFilter = ColorFilter.colorMatrix(levels(brightness, contrast)),
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxWidth().aspectRatio(page.w.toFloat() / page.h.toFloat()),
+                        modifier = Modifier.weight(1f, fill = false).aspectRatio(page.w.toFloat() / page.h.toFloat()).align(Alignment.CenterHorizontally).clipToBounds().graphicsLayer { rotationZ = degrees },
                     )
                 }
                 Text("Brightness ${Math.round(brightness * 100)}%")
                 Slider(brightness, { brightness = it }, valueRange = 0.5f..1.5f, modifier = Modifier.semantics { contentDescription = "Brightness" })
                 Text("Contrast ${Math.round(contrast * 100)}%")
                 Slider(contrast, { contrast = it }, valueRange = 0.5f..2f, modifier = Modifier.semantics { contentDescription = "Contrast" })
+                Text("Angle ${"%.1f".format(degrees)}°")
+                Slider(degrees, { degrees = Math.round(it * 10) / 10f }, valueRange = -15f..15f, modifier = Modifier.semantics { contentDescription = "Angle" })
                 Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(onClick = { brightness = 1f; contrast = 1f }, shapes = ButtonDefaults.shapes()) { Text("Reset") }
+                    OutlinedButton(onClick = { brightness = 1f; contrast = 1f; degrees = 0f }, shapes = ButtonDefaults.shapes()) { Text("Reset") }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = { model.edit(index, Edit.Levels(brightness, contrast)); onDone() }, enabled = brightness != 1f || contrast != 1f) { Text("Apply") }
+            TextButton(onClick = { model.edit(index, Edit.FineTune(degrees, brightness, contrast)); onDone() }, enabled = brightness != 1f || contrast != 1f || degrees != 0f) { Text("Apply") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

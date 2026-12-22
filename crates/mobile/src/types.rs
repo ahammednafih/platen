@@ -1,5 +1,5 @@
 //! Records and enums the phone apps see, converted from the core's types.
-use platen_core::{adjust, capture, copy, device, escl, fill, ipp, maintenance, printjob, session, sheet, webui};
+use platen_core::{adjust, capture, copy, device, escl, fill, ipp, maintenance, pages, printjob, session, sheet, webui};
 use std::path::PathBuf;
 
 macro_rules! mirror_enum {
@@ -262,12 +262,22 @@ pub struct ShrinkResult {
     pub pages: u32,
 }
 
+#[derive(Clone, Copy, uniffi::Record)]
+pub struct Point {
+    pub x: f32,
+    pub y: f32,
+}
+
 #[derive(Clone, Copy, uniffi::Enum)]
 pub enum Edit {
     RotateLeft,
     RotateRight,
     Rotate180,
     Straighten,
+    FineTune { degrees: f32, brightness: f32, contrast: f32 },
+    Cleanup,
+    /// The document's corners, as fractions of the page.
+    Perspective { top_left: Point, top_right: Point, bottom_right: Point, bottom_left: Point },
     Crop,
     CropTo { x: f32, y: f32, w: f32, h: f32 },
     Gray,
@@ -285,6 +295,11 @@ impl From<Edit> for adjust::Edit {
             Edit::RotateRight => E::RotateRight,
             Edit::Rotate180 => E::Rotate180,
             Edit::Straighten => E::Straighten,
+            Edit::FineTune { degrees, brightness, contrast } => E::FineTune { degrees, brightness, contrast },
+            Edit::Cleanup => E::Cleanup,
+            Edit::Perspective { top_left, top_right, bottom_right, bottom_left } => {
+                E::Perspective { corners: [top_left, top_right, bottom_right, bottom_left].map(|p| [p.x, p.y]) }
+            }
             Edit::Crop => E::Crop,
             Edit::CropTo { x, y, w, h } => E::CropTo { x, y, w, h },
             Edit::Gray => E::Gray,
@@ -296,12 +311,31 @@ impl From<Edit> for adjust::Edit {
     }
 }
 
-#[derive(uniffi::Record)]
+#[derive(Clone, Copy, uniffi::Record)]
 pub struct Bounds {
     pub x: f32,
     pub y: f32,
     pub w: f32,
     pub h: f32,
+}
+
+#[derive(uniffi::Enum)]
+pub enum PageAction {
+    Apply { edit: Edit },
+    Fill,
+    Delete,
+    Split { vertical: bool, at: f32 },
+}
+
+impl From<PageAction> for pages::Action {
+    fn from(a: PageAction) -> Self {
+        match a {
+            PageAction::Apply { edit } => pages::Action::Apply(edit.into()),
+            PageAction::Fill => pages::Action::Fill,
+            PageAction::Delete => pages::Action::Delete,
+            PageAction::Split { vertical, at } => pages::Action::Split { vertical, at },
+        }
+    }
 }
 
 #[derive(Clone, Copy, uniffi::Enum)]
