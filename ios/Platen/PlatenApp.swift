@@ -55,6 +55,7 @@ struct RootView: View {
         }
         .animation(.spring(duration: 0.3), value: model.message)
         .sheet(isPresented: $showDevice) { DeviceView() }
+        .fullScreenCover(item: Bindable(model).sheet) { SheetLayoutView(request: $0) }
         .fullScreenCover(isPresented: Binding(get: { model.shrinking != nil }, set: { if !$0 { model.shrinking = nil } })) {
             if let s = model.shrinking { ShrinkView(file: s.file, folder: s.folder) }
         }

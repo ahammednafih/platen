@@ -53,6 +53,7 @@ import com.kanamlabs.platen.core.Edit
 import com.kanamlabs.platen.core.Page
 import com.kanamlabs.platen.core.PageAction
 import com.kanamlabs.platen.core.Point
+import com.kanamlabs.platen.core.SheetFormat
 
 @Composable
 fun SelectionBar(model: AppModel, state: AppState, onPrint: (String) -> Unit, onExport: (String) -> Unit) {
@@ -84,6 +85,9 @@ fun SelectionBar(model: AppModel, state: AppState, onPrint: (String) -> Unit, on
                         DropdownMenuItem({ Text("Split…") }, { menu = false; splitting = true })
                         DropdownMenuItem({ Text("Fill torn edges") }, { menu = false; model.change(PageAction.Fill) })
                         DropdownMenuItem({ Text("Remove specks") }, { apply(Edit.Despeckle(300u)) })
+                        if (chosen.size == 2) DropdownMenuItem({ Text("ID card…") }, { menu = false; model.layOut(SheetFormat.CARD) })
+                        if (chosen.size == 1) DropdownMenuItem({ Text("Photo sheet…") }, { menu = false; model.layOut(SheetFormat.PHOTO) })
+                        if (chosen.size <= 16) DropdownMenuItem({ Text("Combine on A4…") }, { menu = false; model.layOut(SheetFormat.PAGES) })
                         DropdownMenuItem({ Text("Gray") }, { apply(Edit.Gray) })
                         DropdownMenuItem({ Text("Black and white") }, { apply(Edit.BlackWhite) })
                         if (chosen.any { pages[it].color != null }) DropdownMenuItem({ Text("Back to colour") }, { apply(Edit.Colour) })

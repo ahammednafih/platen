@@ -17,6 +17,7 @@ struct ScanActions: ToolbarContent {
                 Menu("More", systemImage: "ellipsis") {
                     if !s.pages.isEmpty { Button("Select pages", systemImage: "checkmark.circle") { model.selection = [] } }
                     if !s.pages.isEmpty { Button("Review blanks and duplicates", systemImage: "doc.text.magnifyingglass") { model.reviewing = true } }
+                    Button("ID card…", systemImage: "person.text.rectangle") { model.sheet = SheetRequest(format: .card) }.disabled(model.busy != nil)
                     Button("Rename", systemImage: "pencil") { model.renamingScan = true }
                     Button("Close scan", systemImage: "xmark") { model.closeScan() }
                 }

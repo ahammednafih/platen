@@ -79,6 +79,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.FindInPage
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.CheckCircle
@@ -113,6 +114,7 @@ import com.kanamlabs.platen.core.ColorMode
 import com.kanamlabs.platen.core.ExportOpts
 import com.kanamlabs.platen.core.Fill
 import com.kanamlabs.platen.core.Page
+import com.kanamlabs.platen.core.SheetFormat
 import com.kanamlabs.platen.core.SizeId
 import java.io.File
 import java.text.DateFormat
@@ -134,6 +136,7 @@ fun ScanActions(model: AppModel, state: AppState) {
         IconButton(onClick = { menu = true }, shapes = IconButtonDefaults.shapes()) { Icon(Icons.Default.MoreVert, contentDescription = "More") }
         DropdownMenu(menu, { menu = false }) {
             if (s.pages.isNotEmpty()) DropdownMenuItem({ Text("Select pages") }, { menu = false; model.select(emptySet()) }, leadingIcon = { Icon(Icons.Outlined.CheckCircle, null) })
+            DropdownMenuItem({ Text("ID card…") }, { menu = false; model.layOut(SheetRequest(SheetFormat.CARD)) }, enabled = state.busy == null, leadingIcon = { Icon(Icons.Outlined.Badge, null) })
             if (s.pages.isNotEmpty()) DropdownMenuItem({ Text("Review blanks and duplicates") }, { menu = false; reviewing = true }, leadingIcon = { Icon(Icons.Outlined.FindInPage, null) })
             DropdownMenuItem({ Text("Rename") }, { menu = false; renaming = true }, leadingIcon = { Icon(Icons.Outlined.Edit, null) })
             DropdownMenuItem({ Text("Close scan") }, { menu = false; model.closeScan() }, leadingIcon = { Icon(Icons.Outlined.Close, null) })

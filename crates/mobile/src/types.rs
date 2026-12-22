@@ -1,5 +1,5 @@
 //! Records and enums the phone apps see, converted from the core's types.
-use platen_core::{adjust, capture, copy, device, escl, fill, ipp, maintenance, pages, printjob, session, sheet, webui};
+use platen_core::{adjust, capture, copy, device, escl, fill, ipp, layout, maintenance, pages, printjob, session, sheet, webui};
 use std::path::PathBuf;
 
 macro_rules! mirror_enum {
@@ -356,6 +356,58 @@ impl From<Mark> for pages::Mark {
             Mark::Redact { area } => pages::Mark::Redact(area.into()),
             Mark::Highlight { area } => pages::Mark::Highlight(area.into()),
             Mark::Ink { area, png } => pages::Mark::Ink(area.into(), png),
+        }
+    }
+}
+
+mirror_enum!(SheetFormat, layout::Format, [Card, Photo, Pages]);
+
+/// One page or card side on a sheet. The angle applies first, then the crop, then the quarter turns.
+#[derive(Clone, uniffi::Record)]
+pub struct SheetItem {
+    pub path: String,
+    pub crop: Bounds,
+    pub turns: u8,
+    pub angle: f32,
+}
+
+/// A card side ready to place, with a warning when its edges weren't clear.
+#[derive(uniffi::Record)]
+pub struct CardSide {
+    pub item: SheetItem,
+    pub w: u32,
+    pub h: u32,
+    pub hint: Option<String>,
+}
+
+/// Everything on one A4 sheet. Lengths are in millimetres.
+#[derive(Clone, uniffi::Record)]
+pub struct SheetLayout {
+    pub format: SheetFormat,
+    pub items: Vec<SheetItem>,
+    pub columns: u32,
+    pub repeat: u32,
+    pub gap: f32,
+    pub margin: f32,
+    pub center: bool,
+    pub marks: bool,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl From<SheetLayout> for layout::Layout {
+    fn from(s: SheetLayout) -> Self {
+        layout::Layout {
+            format: s.format.into(),
+            items: s.items.into_iter().map(|i| layout::Item { path: i.path.into(), crop: i.crop.into(), turns: i.turns, angle: i.angle }).collect(),
+            columns: s.columns,
+            repeat: s.repeat,
+            gap: s.gap,
+            margin: s.margin,
+            center: s.center,
+            marks: s.marks,
+            width: s.width,
+            height: s.height,
         }
     }
 }

@@ -56,6 +56,8 @@ final class AppModel {
     var outcome = 0
     var renamingScan = false
     var reviewing = false
+    var sheet: SheetRequest?
+    var actualSize: URL?
     var failure = 0
 
     init() {
@@ -396,6 +398,23 @@ final class AppModel {
             self.printFiles = [URL(fileURLWithPath: path)]
             self.tab = .print
         }
+    }
+
+    func openInPrint(_ files: [URL], actualSize: Bool = false) {
+        self.actualSize = actualSize ? files.first : nil
+        printFiles = files
+        tab = .print
+    }
+
+    func sheetAdded(_ r: PageResult) {
+        selection = nil
+        placed(r)
+    }
+
+    func layOut(_ format: SheetFormat) {
+        guard let pages = session?.pages else { return }
+        let picked = chosen
+        sheet = SheetRequest(format: format, pages: picked.map { pages[$0] }, at: picked.last.map { $0 + 1 })
     }
 
     // MARK: Files
