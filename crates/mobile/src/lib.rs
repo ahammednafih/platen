@@ -173,9 +173,9 @@ impl Platen {
         types::presets(presets::all())
     }
 
-    pub fn save_preset(&self, name: String) -> Result<Vec<Preset>> {
+    pub fn save_preset(&self, name: String, workflow: Workflow) -> Result<Vec<Preset>> {
         let s = *self.settings.lock().unwrap();
-        Ok(types::presets(presets::save(&name, s)?))
+        Ok(types::presets(presets::save_workflow(&name, s, workflow.into())?))
     }
 
     pub fn delete_preset(&self, name: String) -> Vec<Preset> {
@@ -372,11 +372,18 @@ impl Platen {
         session::ExportOpts::load().into()
     }
 
+    /// Rough bytes for the colour, share and print PDFs, zero for those not chosen.
+    pub fn estimate_export(&self, opts: ExportOpts, pages: String) -> Result<Vec<u64>> {
+        Ok(self.snapshot()?.estimate(opts.into_core(session::ExportOpts::load()), &pages)?.to_vec())
+    }
+
     /// Write the chosen PDFs and images into the scan's folder; the app then copies them where the user keeps scans.
-    /// `pages` is a range like `1-3, 6`; empty exports every page.
-    pub fn export(&self, opts: ExportOpts, pages: String) -> Result<Exported> {
+    /// `pages` is a range like `1-3, 6`; empty exports every page. `remember` keeps the choices for next time.
+    pub fn export(&self, opts: ExportOpts, pages: String, remember: bool) -> Result<Exported> {
         let opts = opts.into_core(session::ExportOpts::load());
-        opts.save();
+        if remember {
+            opts.save();
+        }
         let mut s = self.snapshot()?;
         if s.pages.is_empty() {
             return Err(fail("Nothing to export yet"));
