@@ -5,6 +5,7 @@
   import AdjustDialog from "./AdjustDialog.svelte";
   import CropDialog from "./CropDialog.svelte";
   import LongPageWizard from "./LongPageWizard.svelte";
+  import PageTools from "./PageTools.svelte";
   import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/svelte/menu";
   import Modal from "./Modal.svelte";
   import Seg from "./Seg.svelte";
@@ -30,6 +31,7 @@
   const chosen = $derived(selected === null ? [] : [selected, ...others].sort((a, b) => a - b));
   const multi = $derived(chosen.length > 1);
   const range = $derived(multi && chosen.length < session.pages.length ? chosen.map(i => i + 1).join(", ") : "");
+  let tool = $state<"perspective" | "markup" | null>(null);
   let split = $state(false);
   let vertical = $state(true);
   let cut = $state(50);
@@ -154,7 +156,7 @@
   }
 
   const editLabels: Record<string, string> = {
-    FineTune: "Adjusting", Cleanup: "Cleaning up", RotateLeft: "Rotating", RotateRight: "Rotating", Rotate180: "Rotating",
+    Perspective: "Correcting perspective", FineTune: "Adjusting", Cleanup: "Cleaning up", RotateLeft: "Rotating", RotateRight: "Rotating", Rotate180: "Rotating",
     Straighten: "Straightening", Crop: "Cropping", CropTo: "Cropping", Levels: "Adjusting",
     Gray: "Converting", BlackWhite: "Converting", Colour: "Converting", Despeckle: "Removing specks",
   };
@@ -359,6 +361,9 @@
       <MenuTrigger disabled={!!busy}>More ▾</MenuTrigger>
       <MenuContent class="menu card" align="end" sideOffset={4}>
         <MenuItem disabled={!connected} onSelect={() => wizard = {}}>Long page…</MenuItem>
+        <MenuSeparator />
+        <MenuItem disabled={chosen.length !== 1} onSelect={() => tool = "markup"}>Mark up…</MenuItem>
+        <MenuItem disabled={chosen.length !== 1} onSelect={() => tool = "perspective"}>Correct perspective…</MenuItem>
         {#if selected !== null && !multi}
           <MenuSeparator />
           <MenuItem onSelect={() => print(String(selected! + 1))}>Print page {selected + 1}</MenuItem>
@@ -470,6 +475,12 @@
     oncancel={() => (wizard = null)}
     ondone={(r) => { wizard = null; landed(r); }}
   />
+{/if}
+
+{#if tool && selected !== null}
+  <PageTools page={session.pages[selected]} index={selected} perspective={tool === "perspective"}
+    onclose={() => tool = null} onmarked={r => { tool = null; landed(r); }}
+    oncorrect={corners => { tool = null; edit(selected!, { Perspective: { corners } }); }} />
 {/if}
 
 {#if split && selected !== null}

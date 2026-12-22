@@ -40,6 +40,24 @@ impl Rect {
     }
 }
 
+/// Bake the overlay into new pixels. No original or colour fallback travels with the result.
+pub fn annotate(dir: &Path, page: &Page, overlay: &[u8]) -> Result<Page> {
+    use crate::session::{self, Session};
+    let path = dir.join("pages");
+    let mut img = session::load_rgb(&path.join(&page.file))?;
+    let layer = image::load_from_memory_with_format(overlay, image::ImageFormat::Png)?.into_rgba8();
+    ensure!(layer.dimensions() == img.dimensions(), "The page changed. Reopen markup.");
+    for (p, ink) in img.pixels_mut().zip(layer.pixels()) {
+        let alpha = ink[3] as u32;
+        for c in 0..3 {
+            p[c] = ((alpha * ink[c] as u32 + (255 - alpha) * p[c] as u32 + 127) / 255) as u8;
+        }
+    }
+    let file = format!("{}_marked.jpg", Session::new_stem());
+    std::fs::write(path.join(&file), session::encode_rgb(&img, 95)?)?;
+    Ok(Page { file, color: None, ..page.clone() })
+}
+
 pub fn change(dir: &Path, mut pages: Vec<Page>, mut indices: Vec<usize>, action: Action, fill: Fill) -> Result<Vec<Page>> {
     indices.sort_unstable();
     indices.dedup();
@@ -88,6 +106,29 @@ pub fn change(dir: &Path, mut pages: Vec<Page>, mut indices: Vec<usize>, action:
 mod tests {
     use super::*;
     use crate::session::{self, Kind, Session};
+
+    #[test]
+    fn opaque_marks_remove_pixels_and_colour_links_from_the_export() {
+        let dir = crate::copy::scratch().unwrap();
+        let mut scan = Session::open(dir.clone()).unwrap();
+        let src = image::RgbImage::from_pixel(100, 80, image::Rgb([255, 0, 0]));
+        let page = Page { file: "test.jpg".into(), w: 100, h: 80, dpi: 300, secs: 0., color: Some("original.jpg".into()), kind: Kind::A4 };
+        let original = session::encode_rgb(&src, 95).unwrap();
+        std::fs::write(scan.page_path(&page), &original).unwrap();
+        let layer = image::RgbaImage::from_fn(100, 80, |x, _| image::Rgba([0, 0, 0, if x < 60 { 255 } else { 0 }]));
+        let mut bytes = std::io::Cursor::new(vec![]);
+        layer.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        let result = annotate(&dir, &page, bytes.get_ref()).unwrap();
+        assert!(result.color.is_none());
+        let img = session::load_rgb(&scan.page_path(&result)).unwrap();
+        assert!(img.get_pixel(25, 40)[0] < 4 && img.get_pixel(80, 40)[0] > 248);
+        scan.pages.push(result);
+        let pdf = dir.join("out.pdf");
+        scan.write_pdf(&pdf).unwrap();
+        assert!(!std::fs::read(pdf).unwrap().windows(original.len()).any(|b| b == original));
+        assert_eq!(std::fs::read(scan.page_path(&page)).unwrap(), original);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn changes_in_document_order_and_preserves_originals() {

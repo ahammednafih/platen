@@ -269,6 +269,38 @@ mod tests {
     }
 
     #[test]
+    fn searchable_exports_do_not_reuse_text_from_before_redaction() {
+        use crate::session::{ExportOpts, Kind, Page, Session, encode_rgb};
+
+        let Ok(_) = Ocr::find() else { return eprintln!("tesseract not installed; skipping") };
+        let dir = crate::copy::scratch().unwrap();
+        let mut scan = Session::open(dir.clone()).unwrap();
+        let img = word();
+        let (w, h) = img.dimensions();
+        let page = Page { file: "word.jpg".into(), w, h, dpi: 150, kind: Kind::A4, secs: 0., color: None };
+        std::fs::write(scan.page_path(&page), encode_rgb(&img, 90).unwrap()).unwrap();
+        scan.pages.push(page);
+        let opts = ExportOpts {
+            color: true, share: false, print: false, images: false, cleanup: false,
+            open_pdf: false, open_folder: false, max_mb: None, searchable: true,
+        };
+        let text = |file: &Path| Document::load(file).unwrap().extract_text(&[1]).unwrap();
+        assert!(text(&scan.export(opts).unwrap()[0]).trim().len() >= 3);
+
+        let mask = image::RgbaImage::from_fn(w, h, |x, y| {
+            let covered = (75..790).contains(&x) && (175..425).contains(&y);
+            image::Rgba([0, 0, 0, if covered { 255 } else { 0 }])
+        });
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        mask.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        scan.pages[0] = crate::pages::annotate(&dir, &scan.pages[0], bytes.get_ref()).unwrap();
+        for file in scan.export(ExportOpts { share: true, print: true, ..opts }).unwrap() {
+            assert!(text(&file).trim().is_empty());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn overlays_a_text_layer_that_keeps_the_page() {
         let Ok(ocr) = Ocr::find() else { return eprintln!("tesseract not installed; skipping") };
         let dir = std::env::temp_dir().join(format!("scan-ocr-{}", crate::session::Session::new_stem()));
