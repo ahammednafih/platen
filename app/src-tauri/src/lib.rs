@@ -81,6 +81,7 @@ pub fn run() {
             commands::scan_bottom,
             commands::fill_page,
             commands::edit_page,
+            commands::change_pages,
             commands::paper_bounds,
             commands::scan_to_print,
             commands::ocr_languages,

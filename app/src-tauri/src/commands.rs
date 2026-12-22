@@ -61,8 +61,10 @@ fn edit(st: &AppState, f: impl FnOnce(&mut Vec<Page>) -> Res<()>) -> Res<Session
     let mut guard = st.session.lock().unwrap();
     let s = guard.as_mut().ok_or("No session open")?;
     let before = s.pages.clone();
-    f(&mut s.pages)?;
-    s.save().map_err(err)?;
+    if let Err(e) = f(&mut s.pages).and_then(|_| s.save().map_err(err)) {
+        s.pages = before;
+        return Err(e);
+    }
     st.history.lock().unwrap().record(before);
     Ok(with_history(st, view(s)))
 }
@@ -195,13 +197,14 @@ fn draft_path(p: &std::path::Path) -> Res<PathBuf> {
 
 /// A PDF of the open scan in the cache, for the Print screen. Returns its path.
 #[tauri::command]
-pub async fn scan_to_print(st: State<'_, AppState>) -> Res<PathBuf> {
+pub async fn scan_to_print(st: State<'_, AppState>, pages: Option<String>) -> Res<PathBuf> {
     let s = {
         let g = st.session.lock().unwrap();
         let s = g.as_ref().ok_or("No session open")?;
-        Session { name: s.name.clone(), dir: s.dir.clone(), pages: s.pages.clone(), dirty: s.dirty }
+        let picked = platen_core::sheet::pick(pages.as_deref().unwrap_or_default(), s.pages.len()).map_err(err)?;
+        Session { name: s.name.clone(), dir: s.dir.clone(), pages: picked.into_iter().map(|i| s.pages[i].clone()).collect(), dirty: false }
     };
-    let out = platen_core::device::cache_dir().join("print").join(format!("{}.pdf", s.name));
+    let out = platen_core::device::cache_dir().join("print").join(Session::new_stem()).join(format!("{}.pdf", s.name));
     let path = out.clone();
     blocking(move || s.write_pdf(&path)).await?;
     st.picked.lock().unwrap().insert(out.clone());
@@ -309,6 +312,25 @@ pub async fn edit_page(st: State<'_, AppState>, index: usize, edit: Edit) -> Res
     let page = st.session.lock().unwrap().as_ref().and_then(|s| s.pages.get(index).cloned()).ok_or("No such page")?;
     let c = blocking(move || adjust::edit_page(&dir, &page, edit)).await?;
     place(&st, c, Some(index), None)
+}
+
+#[tauri::command]
+pub async fn change_pages(st: State<'_, AppState>, indices: Vec<usize>, action: platen_core::pages::Action) -> Res<SessionView> {
+    let (dir, before) = {
+        let g = st.session.lock().unwrap();
+        let s = g.as_ref().ok_or("No session open")?;
+        (s.dir.clone(), s.pages.clone())
+    };
+    let mode = st.settings.lock().unwrap().fill;
+    let originals: Vec<_> = before.iter().map(|p| p.file.clone()).collect();
+    let pages = blocking(move || platen_core::pages::change(&dir, before, indices, action, mode)).await?;
+    edit(&st, |current| {
+        if !current.iter().map(|p| &p.file).eq(&originals) {
+            return Err("The scan changed. Try again.".into());
+        }
+        *current = pages;
+        Ok(())
+    })
 }
 
 /// OCR languages available for searchable PDFs; empty when Tesseract isn't installed.

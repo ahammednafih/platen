@@ -1,27 +1,73 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { api, covered, dur, img, mm, type Edit, type PageResult, type SessionView } from "./api";
+  import { api, covered, dur, img, mm, type Edit, type PageAction, type PageResult, type SessionView } from "./api";
   import AdjustDialog from "./AdjustDialog.svelte";
   import CropDialog from "./CropDialog.svelte";
   import LongPageWizard from "./LongPageWizard.svelte";
+  import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/svelte/menu";
+  import Modal from "./Modal.svelte";
+  import Seg from "./Seg.svelte";
   import Lightbox from "./Lightbox.svelte";
   import { Toolbar, ToolbarButton, ToolbarGroup } from "@ui-sdk/svelte/toolbar";
 
-  let { session = $bindable(), connected, press = null, onpressed = () => {}, onprint = () => {}, onexport, onclose }: {
+  let { working = $bindable(false), session = $bindable(), connected, press = null, onpressed = () => {}, onprint = () => {}, onexport, onclose }: {
     session: SessionView;
+    working?: boolean;
     connected: boolean;
     /// A press of the device's Scan button, cleared with `onpressed` once taken.
     press?: number | null;
     onpressed?: () => void;
     /// Hand a PDF of this scan to the Print screen.
-    onprint?: (path: string) => void;
-    onexport: () => void;
+    onprint?: (path: string, actual?: boolean) => void;
+    onexport: (range: string, compact?: boolean) => void;
     onclose: () => void;
   } = $props();
 
   let selected = $state<number | null>(session.pages.length ? session.pages.length - 1 : null);
+  let others = $state<number[]>([]);
+  let anchor = $state<number | null>(null);
+  const chosen = $derived(selected === null ? [] : [selected, ...others].sort((a, b) => a - b));
+  const multi = $derived(chosen.length > 1);
+  const range = $derived(multi && chosen.length < session.pages.length ? chosen.map(i => i + 1).join(", ") : "");
+  let split = $state(false);
+  let vertical = $state(true);
+  let cut = $state(50);
+
+  function select(i: number | null, event?: MouseEvent | KeyboardEvent) {
+    if (i === null || selected === null || !event) {
+      selected = anchor = i;
+      others = [];
+    } else if (event.shiftKey) {
+      anchor ??= selected;
+      const start = Math.min(i, anchor);
+      others = Array.from({ length: Math.abs(i - anchor) + 1 }, (_, n) => start + n).filter(n => n !== i);
+      selected = i;
+    } else if (event.metaKey || event.ctrlKey) {
+      const rest = chosen.filter(n => n !== i);
+      if (rest.length === chosen.length) {
+        others = rest;
+        selected = i;
+      } else if (rest.length) {
+        selected = rest[0];
+        others = rest.slice(1);
+      }
+      anchor = selected;
+    } else select(i);
+  }
+
+  async function batch(action: PageAction, label: string, indices = chosen) {
+    const s = await run(label, () => api.changePages(indices, action));
+    if (!s) return;
+    session = s;
+    if (action === "Delete" || typeof action === "object" && !("Apply" in action)) {
+      select(s.pages.length ? Math.min(indices[0], s.pages.length - 1) : null);
+    }
+    log = { ok: true, text: `${indices.length} ${indices.length === 1 ? "page" : "pages"} changed. Undo with ⌘Z.` };
+  }
+
   let busy = $state("");
+  $effect(() => { working = !!busy; });
   let started = $state(0);
   let now = $state(Date.now());
   let log = $state<{ ok: boolean; text: string } | null>(null);
@@ -76,7 +122,7 @@
 
   function landed(r: PageResult) {
     session = r.session;
-    selected = r.index;
+    select(r.index);
     log = { ok: true, text: `Page ${r.index + 1}: ${r.note}` };
   }
 
@@ -91,7 +137,7 @@
     if (press === null) return;
     onpressed();
     untrack(() => {
-      if (busy) return;
+      if (busy || covered()) return;
       run("Scanning from the device button", () => api.scanButton(insertAt)).then((r) => r && landed(r));
     });
   });
@@ -102,40 +148,44 @@
   }
 
   async function fill(i: number) {
+    if (multi) return batch("Fill", "Filling torn areas");
     const r = await run("Filling torn areas", () => api.fillPage(i));
     if (r) landed(r);
   }
 
   const editLabels: Record<string, string> = {
-    RotateLeft: "Rotating", RotateRight: "Rotating", Rotate180: "Rotating",
+    FineTune: "Adjusting", Cleanup: "Cleaning up", RotateLeft: "Rotating", RotateRight: "Rotating", Rotate180: "Rotating",
     Straighten: "Straightening", Crop: "Cropping", CropTo: "Cropping", Levels: "Adjusting",
     Gray: "Converting", BlackWhite: "Converting", Colour: "Converting", Despeckle: "Removing specks",
   };
 
   async function edit(i: number, e: Edit) {
-    const r = await run(editLabels[typeof e === "string" ? e : Object.keys(e)[0]], () => api.editPage(i, e));
+    const label = editLabels[typeof e === "string" ? e : Object.keys(e)[0]];
+    if (multi && preview === null) return batch({ Apply: e }, label);
+    const r = await run(label, () => api.editPage(i, e));
     if (r) landed(r);
   }
 
   async function remove(i: number) {
-    const s = await run("", () => api.deletePage(i));
+    if (multi) return batch("Delete", "Deleting pages");
+    const s = await run("Deleting page", () => api.deletePage(i));
     if (!s) return;
     session = s;
-    selected = s.pages.length ? Math.min(i, s.pages.length - 1) : null;
+    select(s.pages.length ? Math.min(i, s.pages.length - 1) : null);
     log = { ok: true, text: `Deleted page ${i + 1}` };
   }
 
   async function move(from: number, to: number) {
     if (from === to) return;
-    const s = await run("", () => api.movePage(from, to));
+    const s = await run("Moving page", () => api.movePage(from, to));
     if (!s) return;
     session = s;
-    selected = to;
+    select(to);
     log = { ok: true, text: `Moved page ${from + 1} to ${to + 1}` };
   }
 
   async function shift(d: number) {
-    if (selected === null) return;
+    if (selected === null || multi) return;
     const to = selected + d;
     if (to < 0 || to >= session.pages.length) return;
     await move(selected, to);
@@ -149,7 +199,11 @@
   async function addFiles(paths: string[]) {
     if (!paths.length) return;
     const r = await run(paths.length === 1 ? "Adding pages" : `Adding pages from ${paths.length} files`, () => api.importFiles(paths, insertAt));
-    if (r) landed(r);
+    if (r) {
+      const added = r.session.pages.length - session.pages.length;
+      landed(r);
+      if (added === 2 && session.pages.length === 2) others = [r.index + 1];
+    }
   }
 
   async function pickFiles() {
@@ -172,7 +226,7 @@
   }
 
   async function filesDrop(e: DragEvent) {
-    if (!hasFiles(e)) return;
+    if (!hasFiles(e) || busy || covered()) return;
     e.preventDefault();
     dropping = false;
     const ok = [...(e.dataTransfer?.files ?? [])].filter((f) => importable.includes(ext(f.name)));
@@ -226,8 +280,9 @@
     const i = selected ?? 0;
     if (e.altKey && e.key === "ArrowRight" && selected !== null) shift(1);
     else if (e.altKey && e.key === "ArrowLeft" && selected !== null) shift(-1);
-    else if (e.key === "ArrowRight") selected = Math.min(n - 1, i + 1);
-    else if (e.key === "ArrowLeft") selected = Math.max(0, i - 1);
+    else if (e.key === "ArrowRight") select(Math.min(n - 1, i + 1), e);
+    else if (e.key === "ArrowLeft") select(Math.max(0, i - 1), e);
+    else if (e.key === "Escape" && multi) select(selected);
     else if (e.key === " " && selected !== null) preview = selected;
     else if ((e.key === "Backspace" || e.key === "Delete") && selected !== null) remove(selected);
     else if (e.key === "r" && selected !== null) edit(selected, "RotateRight");
@@ -240,25 +295,31 @@
   async function step(forward: boolean) {
     if (busy || !(forward ? session.can_redo : session.can_undo)) return;
     try {
+      const count = session.pages.length;
       session = forward ? await api.redo() : await api.undo();
-      if (selected !== null) selected = session.pages.length ? Math.min(selected, session.pages.length - 1) : null;
+      if (count !== session.pages.length || !multi) select(session.pages.length ? Math.min(selected ?? 0, session.pages.length - 1) : null);
+      if (preview !== null) preview = selected;
       log = { ok: true, text: forward ? "Redone." : "Undone." };
     } catch (e) {
       log = { ok: false, text: String(e) };
     }
   }
 
-  async function print() {
-    const path = await run("Preparing to print", () => api.scanToPrint());
-    if (path) onprint(path);
+  async function print(pages = range) {
+    const path = await run("Preparing to print", () => api.scanToPrint(pages));
+    if (path) { working = false; onprint(path); }
   }
 
   function command(e: KeyboardEvent) {
     if (e.key.toLowerCase() === "z" && !(e.target instanceof HTMLInputElement)) step(e.shiftKey);
+    else if (e.key === "a" && session.pages.length && !(e.target instanceof HTMLInputElement)) {
+      select(0);
+      others = session.pages.slice(1).map((_, i) => i + 1);
+    }
     else if (e.key === "Enter" && connected) scanA4();
     else if (e.key === "l" && connected) wizard = {};
     else if (e.key === "o") pickFiles();
-    else if (e.key === "e" && session.pages.length) onexport();
+    else if (e.key === "e" && session.pages.length) onexport(range);
     else if (e.key === "p" && session.pages.length) print();
     else return;
     e.preventDefault();
@@ -278,7 +339,7 @@
     {:else}
       <h1>
         <button class="ghost title" onclick={startRename} disabled={!!busy} title="Rename this scan">
-          {session.name}
+          <span>{session.name}</span>
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 2.5l3 3-8 8H2.5v-3z M9 4l3 3" /></svg>
         </button>
       </h1>
@@ -291,10 +352,20 @@
       <button class="ghost square" title="Undo (⌘Z)" aria-label="Undo" onclick={() => step(false)} disabled={!!busy || !session.can_undo}>{@html icon.undo}</button>
       <button class="ghost square" title="Redo (⇧⌘Z)" aria-label="Redo" onclick={() => step(true)} disabled={!!busy || !session.can_redo}>{@html icon.redo}</button>
     </div>
-    <button onclick={print} disabled={!!busy || !session.pages.length} title="Open these pages in Print (⌘P)">Print</button>
-    <button onclick={onexport} disabled={!!busy || !session.pages.length}>Export…</button>
+    <button onclick={() => print()} disabled={!!busy || !session.pages.length} title="Open these pages in Print (⌘P)">{multi ? `Print ${chosen.length}` : "Print"}</button>
+    <button onclick={() => onexport(range)} disabled={!!busy || !session.pages.length}>{multi ? `Export ${chosen.length}…` : "Export…"}</button>
     <button onclick={pickFiles} disabled={!!busy} title="Add pages from PDFs or images (⌘O)">Add files…</button>
-    <button onclick={() => (wizard = {})} disabled={!connected || !!busy} title="For pages taller than the glass, like Legal or receipts">Long page…</button>
+    <Menu>
+      <MenuTrigger disabled={!!busy}>More ▾</MenuTrigger>
+      <MenuContent class="menu card" align="end" sideOffset={4}>
+        <MenuItem disabled={!connected} onSelect={() => wizard = {}}>Long page…</MenuItem>
+        {#if selected !== null && !multi}
+          <MenuSeparator />
+          <MenuItem onSelect={() => print(String(selected! + 1))}>Print page {selected + 1}</MenuItem>
+          <MenuItem onSelect={() => onexport(String(selected! + 1))}>Export page {selected + 1}…</MenuItem>
+        {/if}
+      </MenuContent>
+    </Menu>
     <button class="primary" onclick={() => scanA4()} disabled={!connected || !!busy} title="Scan one page at the size set on the right">Scan page</button>
   </header>
   <div class="content">
@@ -316,9 +387,15 @@
     {@const p = session.pages[i]}
     <Toolbar class="pagebar" aria-label="Page {i + 1} tools">
       <div class="which">
+        {#if multi}
+          <strong>{chosen.length} selected</strong>
+          <ToolbarButton class="ghost small" onclick={() => select(i)}>Clear</ToolbarButton>
+        {:else}
         <strong>Page {i + 1}</strong>
         <span class="muted">{p.kind === "Long" ? "Long, " : ""}{mm(p).join(" × ")} mm</span>
+        {/if}
       </div>
+      {#if !multi}
       <ToolbarGroup class="group" aria-label="View">
         <ToolbarButton class="ghost small" title="View larger (Space)" onclick={() => (preview = i)}>{@html icon.view} View</ToolbarButton>
         <ToolbarButton class="ghost small" title="Scan this page again" onclick={() => retake(i)} disabled={!connected || !!busy}>{@html icon.retake} Retake</ToolbarButton>
@@ -327,6 +404,7 @@
         <ToolbarButton class="ghost small square" title="Move earlier (⌥←)" aria-label="Move page {i + 1} earlier" onclick={() => shift(-1)} disabled={!!busy || i === 0}>{@html icon.earlier}</ToolbarButton>
         <ToolbarButton class="ghost small square" title="Move later (⌥→)" aria-label="Move page {i + 1} later" onclick={() => shift(1)} disabled={!!busy || i === session.pages.length - 1}>{@html icon.later}</ToolbarButton>
       </ToolbarGroup>
+      {/if}
       <ToolbarGroup class="group" aria-label="Shape">
         <ToolbarButton class="ghost small square" title="Rotate left (⇧R)" aria-label="Rotate left" onclick={() => edit(i, "RotateLeft")} disabled={!!busy}>{@html icon.left}</ToolbarButton>
         <ToolbarButton class="ghost small square" title="Rotate right (R)" aria-label="Rotate right" onclick={() => edit(i, "RotateRight")} disabled={!!busy}>{@html icon.right}</ToolbarButton>
@@ -334,35 +412,38 @@
         <ToolbarButton class="ghost small" title="Crop to the paper, a standard size, or a box you draw" onclick={() => (cropping = i)} disabled={!!busy}>{@html icon.crop} Crop</ToolbarButton>
       </ToolbarGroup>
       <ToolbarGroup class="group" aria-label="Clean up">
+        <ToolbarButton class="ghost small" title="Crop dark borders, straighten and whiten the background" onclick={() => edit(i, "Cleanup")} disabled={!!busy}>Auto clean</ToolbarButton>
         <ToolbarButton class="ghost small" title="Paint torn or cut-away edges" onclick={() => fill(i)} disabled={!!busy}>{@html icon.fill} Fill</ToolbarButton>
         <ToolbarButton class="ghost small" title="Brightness and contrast" onclick={() => (adjusting = i)} disabled={!!busy}>{@html icon.adjust} Adjust</ToolbarButton>
         <ToolbarButton class="ghost small" title="Remove small stray marks: dust, toner specks, photocopy noise. Dots that belong to text are kept" onclick={() => edit(i, { Despeckle: { dpi: p.dpi } })} disabled={!!busy}>{@html icon.specks} Clean specks</ToolbarButton>
         <ToolbarButton class="ghost small" title="Make this page black and white" onclick={() => edit(i, "BlackWhite")} disabled={!!busy}>{@html icon.bw} B&W</ToolbarButton>
         <ToolbarButton class="ghost small" title="Make this page gray" onclick={() => edit(i, "Gray")} disabled={!!busy}>Gray</ToolbarButton>
-        {#if p.color}
+        {#if chosen.some(n => session.pages[n]?.color)}
           <ToolbarButton class="ghost small" title="Back to the colour scan this page was made from" onclick={() => edit(i, "Colour")} disabled={!!busy}>Colour</ToolbarButton>
         {/if}
       </ToolbarGroup>
+      <ToolbarButton class="ghost small" disabled={!!busy} onclick={() => { cut = 50; split = true; }}>Split…</ToolbarButton>
       <span class="grow"></span>
       <ToolbarButton class="ghost small danger" title="Delete (⌫)" onclick={() => remove(i)} disabled={!!busy}>{@html icon.trash} Delete</ToolbarButton>
     </Toolbar>
   {/if}
 
   {#if session.pages.length}
+    <span class="faint small">⌘-click to pick pages, ⇧-click for a range or ⌘A for all. Drag a single page to reorder.</span>
     <ol class="grid">
       {#each session.pages as p, i (p.file)}
         <li
           class="tile"
-          class:sel={selected === i}
+          class:sel={chosen.includes(i)}
           class:over={dragOver === i && dragFrom !== i}
-          draggable={!busy}
+          draggable={!busy && !multi}
           ondragstart={(e) => { dragFrom = i; e.dataTransfer!.effectAllowed = "move"; }}
           ondragover={(e) => { e.preventDefault(); if (dragFrom !== null) dragOver = i; }}
           ondragleave={() => { if (dragOver === i) dragOver = null; }}
           ondrop={(e) => { e.preventDefault(); if (dragFrom !== null) move(dragFrom, i); dragFrom = dragOver = null; }}
           ondragend={() => (dragFrom = dragOver = null)}
         >
-          <button class="thumb" onclick={() => (selected = i)} ondblclick={() => (preview = i)}>
+          <button class="thumb" aria-pressed={chosen.includes(i)} disabled={!!busy} onclick={(e) => select(i, e)} ondblclick={() => { select(i); preview = i; }}>
             <img src={img("pages", p.file)} alt="Page {i + 1}" loading="lazy" draggable="false" />
           </button>
           <div class="meta">
@@ -375,7 +456,7 @@
   {:else}
     <div class="empty">
       <p>Put a page face down on the glass and press <strong>Scan page</strong>.</p>
-      <p class="muted">Pick the original's size on the right. For pages taller than the glass, use <strong>Long page</strong>: it scans the top and bottom halves and joins them.</p>
+      <p class="muted">Pick the original's size on the right. For pages taller than the glass, choose <strong>More → Long page</strong> to join the top and bottom halves.</p>
       <p class="muted">To add pages from a PDF or image, use <strong>Add files</strong> or drop them here.</p>
     </div>
   {/if}
@@ -391,12 +472,29 @@
   />
 {/if}
 
+{#if split && selected !== null}
+  <Modal label="Split pages" onclose={() => (split = false)}>
+    <div class="card divide">
+      <h2>Split {multi ? `${chosen.length} pages` : `page ${selected + 1}`}</h2>
+      <Seg aria-label="Split direction" value={vertical} onchange={(v) => (vertical = v)}
+        options={[{ value: true, label: "Left and right" }, { value: false, label: "Top and bottom" }]} />
+      <div class="guide">
+        <img src={img("pages", session.pages[selected].file, 900)} alt="Page {selected + 1}" />
+        <span class:vertical style={vertical ? `left:${cut}%` : `top:${cut}%`}></span>
+      </div>
+      <label>Split at {cut}% <input type="range" min="5" max="95" bind:value={cut} /></label>
+      <div><button onclick={() => (split = false)}>Cancel</button>
+        <button class="primary" onclick={() => { split = false; batch({ Split: { vertical, at: cut / 100 } }, "Splitting pages"); }}>Split</button></div>
+    </div>
+  </Modal>
+{/if}
+
 {#if adjusting !== null}
   <AdjustDialog
     page={session.pages[adjusting]}
     number={adjusting + 1}
     oncancel={() => (adjusting = null)}
-    onapply={(brightness, contrast) => { const i = adjusting!; adjusting = null; edit(i, { Levels: { brightness, contrast } }); }}
+    onapply={(brightness, contrast, degrees) => { const i = adjusting!; adjusting = null; edit(i, { FineTune: { brightness, contrast, degrees } }); }}
   />
 {/if}
 
@@ -409,12 +507,28 @@
   />
 {/if}
 
-{#if preview !== null}
-  <Lightbox pages={session.pages} bind:index={preview} onclose={() => { selected = preview; preview = null; }} />
+{#if preview !== null && cropping === null && adjusting === null}
+  <Lightbox pages={session.pages} bind:index={preview} busy={!!busy} canUndo={!!session.can_undo}
+    message={busy || (log && !log.ok ? log.text : "")} onedit={(e) => edit(preview!, e)} onundo={() => step(false)}
+    oncrop={() => (cropping = preview)} onadjust={() => (adjusting = preview)}
+    onclose={() => { select(preview); preview = null; }} />
 {/if}
 
 <style>
   .screen { position: relative; }
+  .topbar :global(.menu) { display: grid; padding: 4px; margin: 0; min-width: 180px; color: var(--text); background: var(--raised); border: none; border-radius: 8px; box-shadow: var(--shadow-pop); }
+  .topbar :global([data-slot="menu-item"]) { display: flex; align-items: center; min-height: 27px; padding: 0 10px; border-radius: 5px; outline: none; }
+  .topbar :global([data-slot="menu-item"][data-highlighted]) { background: var(--accent); color: var(--accent-text); }
+  .topbar :global([data-slot="menu-item"][data-disabled]) { opacity: 0.5; }
+  .topbar :global([data-slot="menu-separator"]) { border-top: 1px solid var(--line); margin: 4px 6px; }
+  .topbar { flex-wrap: wrap; padding-block: 6px; }
+  .divide { padding: 18px; display: grid; gap: 12px; }
+  .guide { position: relative; justify-self: center; }
+  .guide img { max-width: 62vw; max-height: 52vh; display: block; }
+  .guide span { position: absolute; left: 0; right: 0; height: 2px; background: var(--accent); box-shadow: 0 0 0 1px var(--paper); }
+  .guide .vertical { top: 0; bottom: 0; width: 2px; height: auto; }
+  .divide label { display: flex; align-items: center; gap: 12px; }
+  .divide input { flex: 1; }
   .dropping::after {
     content: "Drop to add pages"; position: absolute; inset: 8px; display: grid; place-content: center; pointer-events: none;
     border: 2px dashed var(--accent); border-radius: 12px; background: color-mix(in srgb, var(--bg) 80%, transparent);
@@ -425,12 +539,15 @@
   .history { display: flex; gap: 1px; margin-right: 4px; }
   .history .square { width: 28px; padding: 0; }
   .history .square :global(svg) { width: 16px; height: 16px; }
-  h1 { display: flex; }
+  h1 { display: flex; min-width: 0; max-width: min(30%, 170px); }
+  .title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .title { min-width: 0; }
+  @media (max-width: 1400px) { .count { display: none; } }
   .title { font: inherit; color: var(--text); min-height: 28px; padding: 0 6px; margin: 0 -2px; gap: 6px; }
   .title svg { opacity: 0; color: var(--muted); transition: opacity 0.14s var(--ease); }
   .title:hover svg, .title:focus-visible svg { opacity: 1; }
   .rename { font: inherit; font-weight: 600; min-height: 28px; padding: 0 6px; max-width: 360px; }
-  .content { padding: 12px 20px 40px; display: grid; gap: 14px; align-content: start; }
+  .content { padding: 12px 20px 40px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
   .status { min-height: 22px; font-size: 0.75rem; color: var(--muted); display: flex; gap: 8px; align-items: center; }
   .status.err { color: var(--danger); }
   .status:has(.spinner) { color: var(--text); }
@@ -457,11 +574,20 @@
     padding: 6px 8px 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); box-shadow: var(--shadow);
   }
   .which { display: flex; gap: 8px; align-items: baseline; margin-right: 4px; font-size: 0.8125rem; white-space: nowrap; }
-  .content :global(.pagebar .group) { display: flex; align-items: center; gap: 1px; padding-left: 10px; border-left: 1px solid var(--line); }
+  .content :global(.pagebar .group) { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: 1px; padding-left: 10px; border-left: 1px solid var(--line); }
   .content :global(.pagebar button) { gap: 5px; }
   .content :global(.pagebar .square) { width: 26px; padding: 0; }
   .content :global(.pagebar .square svg) { width: 16px; height: 16px; }
   .content :global(.pagebar .danger) { color: var(--danger); }
   .content .grow { flex: 1; }
+  @media (max-width: 1150px) {
+    .content { padding: 10px 12px 36px; gap: 10px; }
+    .content :global(.pagebar) { position: static; gap: 4px; padding: 5px; }
+    .content :global(.pagebar .group) { padding-left: 4px; }
+    .content :global(.pagebar button) { padding-inline: 5px; }
+    .topbar { gap: 5px; padding-inline: 12px; }
+    .topbar :global(button) { padding-inline: 7px; }
+    .history { margin-right: 0; }
+  }
   .empty { margin: 80px auto; max-width: 400px; text-align: center; display: grid; gap: 8px; }
 </style>

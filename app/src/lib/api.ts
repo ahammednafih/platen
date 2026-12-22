@@ -30,7 +30,9 @@ export interface ExportOpts {
   cleanup: boolean; open_pdf: boolean; open_folder: boolean;
   max_mb: number | null; searchable: boolean;
 }
-export type Edit = "RotateLeft" | "RotateRight" | "Rotate180" | "Straighten" | "Crop" | "Gray" | "BlackWhite" | "Colour"
+export interface Rect { x: number; y: number; w: number; h: number }
+export type PageAction = { Apply: Edit } | "Fill" | "Delete" | { Split: { vertical: boolean; at: number } } | { Extract: Rect[] };
+export type Edit = "Cleanup" | { FineTune: { brightness: number; contrast: number; degrees: number } } | "RotateLeft" | "RotateRight" | "Rotate180" | "Straighten" | "Crop" | "Gray" | "BlackWhite" | "Colour"
   | { CropTo: { x: number; y: number; w: number; h: number } }
   | { Despeckle: { dpi: number } }
   | { Levels: { brightness: number; contrast: number } };
@@ -80,7 +82,8 @@ export const api = {
   scanTop: () => invoke<TopHalf>("scan_top"),
   scanBottom: (top: TopHalf, slot: Slot = {}) => invoke<PageResult>("scan_bottom", { top, ...slot }),
   fillPage: (index: number) => invoke<PageResult>("fill_page", { index }),
-  scanToPrint: () => invoke<string>("scan_to_print"),
+  scanToPrint: (pages = "") => invoke<string>("scan_to_print", { pages }),
+  changePages: (indices: number[], action: PageAction) => invoke<SessionView>("change_pages", { indices, action }),
   paperBounds: (index: number) => invoke<[number, number, number, number] | null>("paper_bounds", { index }),
   editPage: (index: number, edit: Edit) => invoke<PageResult>("edit_page", { index, edit }),
   ocrLanguages: () => invoke<string[]>("ocr_languages"),
