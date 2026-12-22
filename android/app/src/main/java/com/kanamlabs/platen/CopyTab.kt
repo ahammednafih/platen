@@ -80,8 +80,8 @@ import kotlinx.coroutines.withContext
 private enum class CopyKind(val title: String, val short: String, val glyph: Glyph, val steps: List<Pair<String, String>>) {
     One("Copy", "One page, one sheet", Glyph.One, listOf("Put the page face down on the glass, top edge against the far edge." to "Copy")),
     TwoInOne(
-        "2 in 1", "Two pages side by side", Glyph.TwoInOne,
-        listOf("Put the first page face down on the glass. It goes on the left of the sheet." to "Scan first page", "Put the second page face down on the glass. The copy prints right after this scan." to "Scan second page"),
+        "2 in 1", "Two pages, one above the other", Glyph.TwoInOne,
+        listOf("Put the first page face down on the glass. It goes on the top half of the sheet." to "Scan first page", "Put the second page face down on the glass. The copy prints right after this scan." to "Scan second page"),
     ),
     FourInOne(
         "4 in 1", "Four pages on one sheet", Glyph.FourInOne,

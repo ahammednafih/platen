@@ -19,7 +19,7 @@ private enum CopyKind: String, CaseIterable, Identifiable {
     var short: String {
         switch self {
         case .one: "One page, one sheet"
-        case .twoInOne: "Two pages side by side"
+        case .twoInOne: "Two pages, one above the other"
         case .fourInOne: "Four pages on one sheet"
         case .idCard: "Both sides, actual size"
         case .poster: "One page across several sheets"
@@ -43,7 +43,7 @@ private enum CopyKind: String, CaseIterable, Identifiable {
         case .one:
             [("Put the page face down on the glass, top edge against the far edge.", "Copy")]
         case .twoInOne:
-            [("Put the first page face down on the glass. It goes on the left of the sheet.", "Scan first page"),
+            [("Put the first page face down on the glass. It goes on the top half of the sheet.", "Scan first page"),
              ("Put the second page face down on the glass. The copy prints right after this scan.", "Scan second page")]
         case .fourInOne:
             [("Put the first page face down on the glass. It goes top left on the sheet.", "Scan page 1"),
