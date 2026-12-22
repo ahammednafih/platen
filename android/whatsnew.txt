@@ -1,3 +1,8 @@
-- Platen now installs on more phones and tablets.
-- Long file names on the Print screen stay on one line.
-- Pages opened from other apps no longer show a "0s" scan time.
+- Select several pages to edit, split, print or export together.
+- Put ID cards, photos, passports or several pages on one A4 sheet.
+- Mark up or black out parts of a page, and fix perspective.
+- Save what happens after a scan with your presets.
+- Temporary scans that don't keep the pages.
+- Search drafts, and edit or merge saved files.
+- Resume a stopped print from the sheet you choose.
+- See when the printer is offline.
