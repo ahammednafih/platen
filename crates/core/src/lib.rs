@@ -3,6 +3,7 @@ pub mod adjust;
 pub mod button;
 pub mod capture;
 pub mod copy;
+pub mod detect;
 pub mod device;
 pub mod escl;
 pub mod fill;

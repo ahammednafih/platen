@@ -4,6 +4,7 @@ mod commands;
 mod dock;
 mod files;
 mod printing;
+mod sheets;
 mod thumbs;
 
 use platen_core::capture::Settings;
@@ -83,6 +84,8 @@ pub fn run() {
             commands::edit_page,
             commands::mark_page,
             commands::change_pages,
+            sheets::detect_items,
+            sheets::review_pages,
             commands::paper_bounds,
             commands::scan_to_print,
             commands::ocr_languages,

@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import Modal from "./Modal.svelte";
-  import { api, img, mm, type Page } from "./api";
+  import { api, img, mm, type Rect, type Page } from "./api";
 
-  let { page, index, onapply, onclose }: {
+  let { page, index, onapply, onclose, src, initial, angle = 0, label }: {
+    src?: string; initial?: Rect; angle?: number; label?: string;
     page: Page;
     index: number;
     onapply: (r: { x: number; y: number; w: number; h: number }) => void;
@@ -34,6 +35,7 @@
     picked = "Auto";
     note = "";
     const b = await api.paperBounds(index).catch(() => null);
+    if (picked !== "Auto") return;
     if (b) r = { x: b[0], y: b[1], w: b[2], h: b[3] };
     else note = "No dark border around the paper to find. Pick a size or drag a box.";
   }
@@ -91,23 +93,26 @@
 
   const isWhole = $derived(r.x < 0.002 && r.y < 0.002 && r.w > 0.998 && r.h > 0.998);
   function apply() {
-    if (!isWhole) onapply(r);
+    if (initial || !isWhole) onapply(r);
     else onclose();
   }
 
-  onMount(auto);
+  onMount(() => {
+    if (initial) { r = { ...initial }; picked = "Custom"; }
+    else auto();
+  });
 </script>
 
 <svelte:window onkeydown={onkey} />
 
-<Modal label="Crop page {index + 1}" {onclose}>
+<Modal label={label ?? `Crop page ${index + 1}`} {onclose}>
   <div class="card dialog">
-    <h2>Crop page {index + 1}</h2>
+    <h2>{label ?? `Crop page ${index + 1}`}</h2>
     <div class="body">
       <div class="frame"><div class="view">
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div class="page" bind:this={box} onpointerdown={(e) => down(e, "new")} onpointermove={move} onpointerup={up}>
-          <img src={img("pages", page.file, 1200)} alt="Page {index + 1}" draggable="false" />
+          <img src={src ?? img("pages", page.file, 1200)} style:transform="rotate({angle}deg)" alt="Page {index + 1}" draggable="false" />
           <div class="keep" style="left:{r.x * 100}%; top:{r.y * 100}%; width:{r.w * 100}%; height:{r.h * 100}%" onpointerdown={(e) => down(e, "move")}>
             {#each ["nw", "ne", "sw", "se"] as const as c (c)}
               <span class="handle {c}" onpointerdown={(e) => down(e, c)}></span>
@@ -118,7 +123,7 @@
       <aside>
         <h3 class="group-title" id="crop-to">Crop to</h3>
         <div class="choices" role="group" aria-labelledby="crop-to">
-          <button class:on={picked === "Auto"} aria-pressed={picked === "Auto"} onclick={auto} title="Find the paper from the dark border around it">Auto</button>
+          {#if !src}<button class:on={picked === "Auto"} aria-pressed={picked === "Auto"} onclick={auto} title="Find the paper from the dark border around it">Auto</button>{/if}
           {#each sizes.filter(([, w, h]) => fits(w, h)) as [name, w, h] (name)}
             <button class:on={picked === name} aria-pressed={picked === name} onclick={() => size(name, w, h)}>{name} <span class="faint">{w}×{h}</span></button>
           {/each}
@@ -132,7 +137,7 @@
     <footer>
       <button class="ghost" onclick={onclose}>Cancel</button>
       <span class="grow"></span>
-      <button class="primary" onclick={apply} disabled={isWhole}>Crop</button>
+      <button class="primary" onclick={apply} disabled={!initial && isWhole}>Crop</button>
     </footer>
   </div>
 </Modal>
