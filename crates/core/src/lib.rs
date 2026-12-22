@@ -9,6 +9,7 @@ pub mod escl;
 pub mod fill;
 pub mod history;
 pub mod ipp;
+pub mod layout;
 pub mod maintenance;
 pub mod native;
 pub mod ocr;

@@ -1,12 +1,13 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { api, covered, dur, img, mm, type Edit, type PageAction, type PageResult, type SessionView } from "./api";
+  import { api, covered, dur, img, mm, type Edit, type Layout, type PageAction, type PageResult, type SessionView } from "./api";
   import AdjustDialog from "./AdjustDialog.svelte";
   import CropDialog from "./CropDialog.svelte";
   import LongPageWizard from "./LongPageWizard.svelte";
   import PageTools from "./PageTools.svelte";
   import ReviewDialog from "./ReviewDialog.svelte";
+  import LayoutDialog from "./LayoutDialog.svelte";
   import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/svelte/menu";
   import Modal from "./Modal.svelte";
   import Seg from "./Seg.svelte";
@@ -34,6 +35,9 @@
   const range = $derived(multi && chosen.length < session.pages.length ? chosen.map(i => i + 1).join(", ") : "");
   let tool = $state<"perspective" | "markup" | null>(null);
   let review = $state<"pages" | "items" | null>(null);
+  let newCard = $state(false);
+  let layout = $state<Layout["format"] | null>(null);
+  const sources = $derived(chosen.map(i => ({ ...session.pages[i], file: session.dir + "/pages/" + session.pages[i].file })));
   let split = $state(false);
   let vertical = $state(true);
   let cut = $state(50);
@@ -359,6 +363,8 @@
     <button onclick={() => print()} disabled={!!busy || !session.pages.length} title="Open these pages in Print (⌘P)">{multi ? `Print ${chosen.length}` : "Print"}</button>
     <button onclick={() => onexport(range)} disabled={!!busy || !session.pages.length}>{multi ? `Export ${chosen.length}…` : "Export…"}</button>
     <button onclick={pickFiles} disabled={!!busy} title="Add pages from PDFs or images (⌘O)">Add files…</button>
+    <button onclick={() => { newCard = false; layout = "Card"; }} disabled={!!busy || (!connected && chosen.length !== 2)}
+      title={chosen.length === 2 ? "Lay out the two selected pages on A4" : "Scan front and back onto one sheet"}>ID card…</button>
     <Menu>
       <MenuTrigger disabled={!!busy}>More ▾</MenuTrigger>
       <MenuContent class="menu card" align="end" sideOffset={4}>
@@ -368,6 +374,9 @@
         <MenuItem disabled={chosen.length !== 1} onSelect={() => tool = "perspective"}>Correct perspective…</MenuItem>
         <MenuItem disabled={!session.pages.length} onSelect={() => review = "pages"}>Review blanks and duplicates…</MenuItem>
         <MenuItem disabled={chosen.length !== 1} onSelect={() => review = "items"}>Extract items…</MenuItem>
+        <MenuSeparator />
+        <MenuItem disabled={!chosen.length || chosen.length > 16} onSelect={() => layout = "Pages"}>Combine on A4…</MenuItem>
+        <MenuItem disabled={chosen.length !== 1} onSelect={() => layout = "Photo"}>Photo sheet…</MenuItem>
         {#if selected !== null && !multi}
           <MenuSeparator />
           <MenuItem onSelect={() => print(String(selected! + 1))}>Print page {selected + 1}</MenuItem>
@@ -491,6 +500,13 @@
   <ReviewDialog {session} index={review === "items" ? selected : null} onclose={() => review = null}
     ondelete={indices => { review = null; batch("Delete", "Removing pages", indices); }}
     onextract={boxes => { review = null; batch({ Extract: boxes }, "Extracting items"); }} />
+{/if}
+
+{#if layout}
+  <LayoutDialog initial={layout} pages={layout === "Card" && (newCard || chosen.length !== 2) ? [] : sources} {connected}
+    at={chosen.length ? chosen[chosen.length - 1] + 1 : undefined}
+    onclose={() => layout = null} onadd={r => { layout = null; landed(r); }}
+    onprint={path => { layout = null; onprint(path, true); }} />
 {/if}
 
 {#if split && selected !== null}

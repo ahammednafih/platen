@@ -1,11 +1,13 @@
 <script lang="ts">
+  import LayoutDialog from "./LayoutDialog.svelte";
   import Seg from "./Seg.svelte";
   import { onDestroy } from "svelte";
   import { listen } from "@tauri-apps/api/event";
   import { Radio, RadioGroup } from "@ui-sdk/svelte/radio";
   import { api, covered, DEFAULT_SIZES, fileImg, paperName, paperTypeName, type PrintCaps, type PrintJob, type Quality, type Scale, type Size, type SizeId, type TopHalf } from "./api";
 
-  let { connected, working = $bindable(false) }: { working?: boolean; connected: boolean } = $props();
+  let { connected, onprint, working = $bindable(false) }: { working?: boolean; connected: boolean; onprint: (path: string) => void } = $props();
+  let card = $state(false);
 
   type Kind = "copy" | "twoInOne" | "idCard" | "long";
   type Step = { prompt: string; hint: string; button: string };
@@ -25,8 +27,7 @@
     {
       id: "idCard", name: "ID card", about: "Front and back of a card on one sheet, at actual size.",
       steps: [
-        { prompt: "Put the card face down in the top half of the glass, a little away from the corner.", hint: "Anywhere in the top half works.", button: "Scan front" },
-        { prompt: "Turn the card over and put it back in the same spot.", hint: "The copy prints right after this scan.", button: "Scan back" },
+        { prompt: "Scan both sides and review them together on A4.", hint: "Choose the arrangement here and set copies in Print.", button: "Set up ID card…" },
       ],
     },
     {
@@ -74,7 +75,7 @@
     const [w, h] = paperMm(media);
     return Math.floor(Math.min(w / z.w_mm, h / z.h_mm) * 100);
   });
-  const scale = $derived<Scale>(kind === "copy" ? (scaleMode === "Percent" ? { Percent: pct } : scaleMode) : kind === "idCard" ? "Actual" : "Fit");
+  const scale = $derived<Scale>(kind === "copy" ? (scaleMode === "Percent" ? { Percent: pct } : scaleMode) : "Fit");
 
   $effect(() => {
     if (!connected) return;
@@ -119,7 +120,7 @@
       }
       return api.copyLongBottom(top!, color);
     }
-    return api.copyScan(kind === "idCard" ? "HalfTop" : { Size: original }, color);
+    return api.copyScan({ Size: original }, color);
   }
 
   let stopping = $state(false);
@@ -134,6 +135,7 @@
   async function go() {
     if (busy) return;
     log = null;
+    if (kind === "idCard") { card = true; return; }
     busy = "Scanning";
     try {
       const path = await scanStep();
@@ -144,10 +146,6 @@
         return;
       }
       let files = kind === "long" ? [scans[scans.length - 1]] : scans;
-      if (kind === "idCard") {
-        busy = "Placing front and back";
-        files = [await api.copyIdCard(scans[0], scans[1])];
-      }
       if (density || background) {
         busy = "Adjusting";
         files = await api.copyTone(files, density, background);
@@ -252,8 +250,10 @@
               {#each sizes as z (z.id)}<option value={z.id}>{z.name}</option>{/each}
             </select>
           {/if}
+          {#if kind !== "idCard"}
           <label class="label" for="copy-copies">Copies</label>
           <input id="copy-copies" type="number" min="1" max={caps?.max_copies ?? 99} bind:value={copies} />
+          {/if}
           <span class="label" id="copy-colour">Colour</span>
           <Seg aria-labelledby="copy-colour" value={color} onchange={(v) => (color = v)}
             options={[{ value: true, label: "Colour", disabled: caps ? !caps.color : false }, { value: false, label: "B&W" }]} />
@@ -270,6 +270,7 @@
               <input id="copy-pct" type="number" min="25" max="400" step="5" bind:value={pct} />
             {/if}
           {/if}
+          {#if kind !== "idCard"}
           <label class="label" for="copy-density">Density</label>
           <select id="copy-density" bind:value={density}>
             {#each [-3, -2, -1, 0, 1, 2, 3] as d (d)}<option value={d}>{d > 0 ? `+${d} darker` : d < 0 ? `${d} lighter` : "Normal"}</option>{/each}
@@ -278,8 +279,10 @@
           <select id="copy-background" bind:value={background} title="Push tinted or grey paper to white">
             {#each ["Keep", "Remove (low)", "Remove (medium)", "Remove (high)"] as b, i (b)}<option value={i}>{b}</option>{/each}
           </select>
+          {/if}
         </div>
       </section>
+      {#if kind !== "idCard"}
       <section>
         <h2 class="group-title">Paper</h2>
         <div class="props">
@@ -298,9 +301,15 @@
           <Seg aria-labelledby="copy-quality" value={quality} onchange={(v) => (quality = v)} options={qualities.map((q) => ({ value: q, label: q }))} />
         </div>
       </section>
+      {/if}
     </aside>
   </div>
 </div>
+
+{#if card}
+  <LayoutDialog initial="Card" pages={[]} {connected} {color} onclose={() => card = false}
+    onprint={path => { card = false; onprint(path); }} />
+{/if}
 
 <style>
   /* Kinds and stage share one width so their edges line up. */
