@@ -16,9 +16,9 @@
       steps: [{ prompt: "Put the page face down on the glass, top edge against the far edge.", hint: "", button: "Copy" }],
     },
     {
-      id: "twoInOne", name: "2 in 1", about: "Two pages side by side on one sheet.",
+      id: "twoInOne", name: "2 in 1", about: "Two pages, one above the other on one sheet.",
       steps: [
-        { prompt: "Put the first page face down on the glass.", hint: "It goes on the left of the sheet.", button: "Scan first page" },
+        { prompt: "Put the first page face down on the glass.", hint: "It goes on the top half of the sheet.", button: "Scan first page" },
         { prompt: "Put the second page face down on the glass.", hint: "The copy prints right after this scan.", button: "Scan second page" },
       ],
     },
