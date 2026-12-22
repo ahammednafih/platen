@@ -130,6 +130,7 @@ fun ScanActions(model: AppModel, state: AppState) {
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var reviewing by remember { mutableStateOf(false) }
+    var ending by remember { mutableStateOf(false) }
     IconButton(onClick = model::undo, enabled = s.canUndo && state.busy == null, shapes = IconButtonDefaults.shapes()) {
         Icon(painterResource(R.drawable.ic_undo), contentDescription = "Undo")
     }
@@ -143,9 +144,16 @@ fun ScanActions(model: AppModel, state: AppState) {
             DropdownMenuItem({ Text("ID card…") }, { menu = false; model.layOut(SheetRequest(SheetFormat.CARD)) }, enabled = state.busy == null, leadingIcon = { Icon(Icons.Outlined.Badge, null) })
             if (s.pages.isNotEmpty()) DropdownMenuItem({ Text("Review blanks and duplicates") }, { menu = false; reviewing = true }, leadingIcon = { Icon(Icons.Outlined.FindInPage, null) })
             DropdownMenuItem({ Text("Rename") }, { menu = false; renaming = true }, leadingIcon = { Icon(Icons.Outlined.Edit, null) })
-            DropdownMenuItem({ Text("Close scan") }, { menu = false; model.closeScan() }, leadingIcon = { Icon(Icons.Outlined.Close, null) })
+            DropdownMenuItem({ Text(if (s.temporary) "End temporary scan" else "Close scan") }, { menu = false; if (!s.temporary) model.closeScan() else if (model.readyToPrint()) ending = true }, enabled = !s.temporary || state.busy == null, leadingIcon = { Icon(Icons.Outlined.Close, null) })
         }
     }
+    if (ending) AlertDialog(
+        onDismissRequest = { ending = false },
+        title = { Text("End temporary scan?") },
+        text = { Text("This removes all working pages, previews and undo history for this scan. Exported files are kept.") },
+        confirmButton = { TextButton(onClick = { ending = false; model.closeScan() }) { Text("End scan", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { ending = false }) { Text("Cancel") } },
+    )
     if (reviewing) ReviewScreen(model, s.pages, onDismiss = { reviewing = false })
     if (renaming) NameDialog("Rename scan", s.name, onDismiss = { renaming = false }) { model.rename(it); renaming = false }
 }
@@ -158,6 +166,7 @@ fun ScanTab(model: AppModel, state: AppState, padding: PaddingValues) {
 @Composable
 private fun StartPane(model: AppModel, state: AppState, padding: PaddingValues) {
     var name by rememberSaveable { mutableStateOf("") }
+    var temporary by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var picked by remember { mutableStateOf<Set<String>?>(null) }
     var deleting by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -167,8 +176,10 @@ private fun StartPane(model: AppModel, state: AppState, padding: PaddingValues) 
     }
     val start: @Composable () -> Unit = {
         OutlinedTextField(name, { name = it }, label = { Text("Name this scan (optional)") }, singleLine = true, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+        Toggle("Temporary scan", temporary) { temporary = it }
+        if (temporary) Text("Closing this scan or the app removes its working files. Exports are kept.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Button(
-            onClick = { model.newScan(name.ifBlank { null }); name = "" },
+            onClick = { model.newScan(name.ifBlank { null }, temporary); name = ""; temporary = false },
             shapes = ButtonDefaults.shapes(),
             contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MediumContainerHeight),
             modifier = Modifier.fillMaxWidth().heightIn(ButtonDefaults.MediumContainerHeight),

@@ -7,7 +7,8 @@ use platen_core::escl::Scanner;
 use platen_core::history::History;
 use platen_core::ipp::Printer;
 use platen_core::session::{self, Session};
-use platen_core::{adjust, copy, detect, device, layout, maintenance, pages, pdf, pdfedit, presets, printjob, render, sheet, webui};
+use platen_core::temporary::Temporary;
+use platen_core::{adjust, copy, detect, device, layout, maintenance, pages, pdf, pdfedit, presets, printjob, render, sheet, temporary, webui};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -69,6 +70,7 @@ pub trait PrintProgress: Send + Sync {
 pub struct Platen {
     scanner: Mutex<Option<Scanner>>,
     session: Mutex<Option<Session>>,
+    temporary: Mutex<Option<Temporary>>,
     settings: Mutex<capture::Settings>,
     history: Mutex<History>,
     copy_dir: Mutex<Option<PathBuf>>,
@@ -89,9 +91,11 @@ impl Platen {
             let p = renderer.render(path.to_string_lossy().into_owned(), index as u32, dpi).map_err(|e| anyhow::anyhow!("{e}"))?;
             image::RgbImage::from_raw(p.width, p.height, p.rgb).ok_or_else(|| anyhow::anyhow!("the rendered page has the wrong size"))
         }));
+        temporary::recover(&temporary::root());
         Arc::new(Platen {
             scanner: Mutex::new(None),
             session: Mutex::new(None),
+            temporary: Mutex::new(None),
             settings: Mutex::new(presets::last()),
             history: Mutex::new(History::default()),
             copy_dir: Mutex::new(None),
@@ -133,10 +137,15 @@ impl Platen {
     }
 
     /// Open (or resume) a scan by name; a fresh dated name when none is given.
-    pub fn open_session(&self, name: Option<String>) -> Result<SessionView> {
+    /// A temporary one isn't a draft: closing it removes everything but its exports.
+    pub fn open_session(&self, name: Option<String>, temporary: bool) -> Result<SessionView> {
+        self.check_no_temporary()?;
         let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(device::default_name);
         session::check_name(name.trim())?;
-        let s = Session::open(device::default_root().join(name.trim()))?;
+        let tmp = if temporary { Some(Temporary::new(&temporary::root())?) } else { None };
+        let root = tmp.as_ref().map_or_else(device::default_root, |t| t.dir.clone());
+        let s = Session::open(root.join(name.trim()))?;
+        *self.temporary.lock().unwrap() = tmp;
         self.history.lock().unwrap().clear();
         let v = SessionView::of(&s, (false, false));
         *self.session.lock().unwrap() = Some(s);
@@ -145,6 +154,7 @@ impl Platen {
 
     /// Open copies of saved files, in this order, as a new draft. The files themselves aren't changed.
     pub fn edit_files(&self, paths: Vec<String>, name: String) -> Result<SessionView> {
+        self.check_no_temporary()?;
         session::check_name(&name)?;
         let base = format!("{name}_{}", if paths.len() == 1 { "copy" } else { "merged" });
         let files: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
@@ -169,6 +179,7 @@ impl Platen {
     pub fn close_session(&self) {
         *self.session.lock().unwrap() = None;
         self.history.lock().unwrap().clear();
+        *self.temporary.lock().unwrap() = None;
     }
 
     pub fn settings(&self) -> Settings {
@@ -336,7 +347,7 @@ impl Platen {
     pub fn sheet_pdf(&self, sheet: SheetLayout, name: String) -> Result<String> {
         session::check_name(&name)?;
         let data = session::encode_rgb(&layout::Layout::from(sheet).compose(300)?, 95)?;
-        let dir = device::cache_dir().join("print");
+        let dir = self.print_dir();
         std::fs::create_dir_all(&dir)?;
         let out = dir.join(format!("{name}.pdf"));
         pdf::write(&out, &[pdf::JpegPage { data, dpi: 300.0 }])?;
@@ -400,8 +411,10 @@ impl Platen {
         if s.pages.is_empty() {
             return Err(fail("Nothing to export yet"));
         }
-        let files = s.export_pages(opts, &pages)?;
-        if opts.cleanup {
+        // The app still has to copy the exports out of a temporary scan before closing it.
+        let temporary = self.temporary.lock().unwrap().is_some();
+        let files = s.export_pages(session::ExportOpts { cleanup: opts.cleanup && !temporary, ..opts }, &pages)?;
+        if opts.cleanup && !temporary {
             self.close_session();
         }
         Ok(Exported { files: files.iter().map(|f| f.to_string_lossy().into_owned()).collect(), closed: opts.cleanup })
@@ -411,7 +424,7 @@ impl Platen {
     pub fn scan_to_pdf(&self, pages: String) -> Result<String> {
         let mut s = self.snapshot()?;
         s.pages = sheet::pick(&pages, s.pages.len())?.into_iter().map(|i| s.pages[i].clone()).collect();
-        let out = device::cache_dir().join("print").join(format!("{}.pdf", s.name));
+        let out = self.print_dir().join(format!("{}.pdf", s.name));
         s.write_pdf(&out)?;
         Ok(out.to_string_lossy().into_owned())
     }
@@ -595,6 +608,18 @@ impl Platen {
         let g = self.session.lock().unwrap();
         let s = g.as_ref().ok_or_else(|| fail("No scan open"))?;
         Ok(Session { name: s.name.clone(), dir: s.dir.clone(), pages: s.pages.clone(), dirty: true })
+    }
+
+    fn check_no_temporary(&self) -> Result<()> {
+        if self.temporary.lock().unwrap().is_some() {
+            return Err(fail("End the temporary scan first"));
+        }
+        Ok(())
+    }
+
+    /// Where PDFs made for printing go; with a temporary scan open they are removed along with it.
+    fn print_dir(&self) -> PathBuf {
+        self.temporary.lock().unwrap().as_ref().map_or_else(device::cache_dir, |t| t.dir.clone()).join("print")
     }
 
     fn copy_dir(&self) -> Result<PathBuf> {

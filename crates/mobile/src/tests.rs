@@ -30,7 +30,7 @@ fn image(root: &Path, name: &str, w: u32, h: u32, tone: u8) -> String {
 }
 
 fn scan(p: &Platen, root: &Path, name: &str, pages: u32) -> SessionView {
-    p.open_session(Some(name.into())).unwrap();
+    p.open_session(Some(name.into()), false).unwrap();
     let files = (0..pages).map(|i| image(root, &format!("{name}-{i}.png"), 160, 90, 40 + i as u8 * 40)).collect();
     p.import_files(files, None).unwrap().session
 }
@@ -84,7 +84,7 @@ fn flags_repeats_and_extracts_items() {
 #[test]
 fn lays_out_card_sides_and_adds_the_sheet_as_one_step() {
     let (p, root, _turn) = app();
-    p.open_session(Some("sheet".into())).unwrap();
+    p.open_session(Some("sheet".into()), false).unwrap();
     let upright = image(&root, "front.png", 540, 856, 60);
     let mut glass = image::RgbImage::from_pixel(1063, 709, image::Rgb([255; 3]));
     image::imageops::replace(&mut glass, &image::RgbImage::from_pixel(1011, 638, image::Rgb([90; 3])), 26, 35);
@@ -160,4 +160,24 @@ fn remembers_print_options_for_each_printer() {
     assert!(first.clean && !first.color && first.media == "na_letter_8.5x11in");
     assert!(!printjob::Defaults::load("10.0.0.6:80").unwrap().clean);
     assert!(printjob::Defaults::load("10.0.0.7:80").is_none());
+}
+
+#[test]
+fn a_temporary_scan_leaves_only_its_exports() {
+    let (p, root, _turn) = app();
+    p.open_session(Some("private".into()), true).unwrap();
+    let v = p.import_files(vec![image(&root, "private.png", 160, 90, 40)], None).unwrap().session;
+    assert!(v.temporary && !p.drafts().iter().any(|d| d.name == "private"));
+    assert!(p.open_session(Some("other".into()), false).is_err());
+    assert!(p.edit_files(vec![image(&root, "saved-c.png", 90, 120, 200)], "saved".into()).is_err());
+    let pdf = p.scan_to_pdf(String::new()).unwrap();
+    let opts = ExportOpts { color: true, share: false, print: false, images: false, cleanup: true, max_mb: None };
+    let out = p.export(opts, String::new(), false).unwrap();
+    assert!(out.closed && out.files.iter().all(|f| Path::new(f).exists()));
+    let kept = root.join("kept.pdf");
+    std::fs::copy(&out.files[0], &kept).unwrap();
+    p.close_session();
+    assert!(!Path::new(&pdf).exists() && !Path::new(&v.dir).parent().unwrap().exists() && kept.exists());
+    assert!(!scan(&p, &root, "after", 1).temporary);
+    p.close_session();
 }

@@ -1,5 +1,5 @@
 //! Records and enums the phone apps see, converted from the core's types.
-use platen_core::{adjust, capture, copy, device, escl, fill, ipp, layout, maintenance, pages, printjob, session, sheet, webui};
+use platen_core::{adjust, capture, copy, device, escl, fill, ipp, layout, maintenance, pages, printjob, session, sheet, temporary, webui};
 use std::path::PathBuf;
 
 macro_rules! mirror_enum {
@@ -168,6 +168,7 @@ pub struct Page {
 pub struct SessionView {
     pub name: String,
     pub dir: String,
+    pub temporary: bool,
     pub pages: Vec<Page>,
     pub can_undo: bool,
     pub can_redo: bool,
@@ -189,7 +190,8 @@ impl SessionView {
                 color: p.color.clone(),
             })
             .collect();
-        SessionView { name: s.name.clone(), dir: s.dir.to_string_lossy().into_owned(), pages, can_undo, can_redo }
+        let temporary = s.dir.starts_with(temporary::root());
+        SessionView { name: s.name.clone(), dir: s.dir.to_string_lossy().into_owned(), temporary, pages, can_undo, can_redo }
     }
 }
 

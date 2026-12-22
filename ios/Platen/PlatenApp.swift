@@ -62,6 +62,12 @@ struct RootView: View {
         }
         .animation(.spring(duration: 0.3), value: model.message)
         .sheet(isPresented: $showDevice) { DeviceView() }
+        .alert("End temporary scan?", isPresented: $model.ending) {
+            Button("Cancel", role: .cancel) {}
+            Button("End scan", role: .destructive) { model.endScan() }
+        } message: {
+            Text("This removes all working pages, previews and undo history for this scan. Exported files are kept.")
+        }
         .fullScreenCover(item: Bindable(model).sheet) { SheetLayoutView(request: $0) }
         .fullScreenCover(isPresented: Binding(get: { model.shrinking != nil }, set: { if !$0 { model.shrinking = nil } })) {
             if let s = model.shrinking { ShrinkView(file: s.file, folder: s.folder) }
