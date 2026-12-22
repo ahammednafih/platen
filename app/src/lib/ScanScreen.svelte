@@ -6,6 +6,7 @@
   import CropDialog from "./CropDialog.svelte";
   import LongPageWizard from "./LongPageWizard.svelte";
   import PageTools from "./PageTools.svelte";
+  import ReviewDialog from "./ReviewDialog.svelte";
   import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/svelte/menu";
   import Modal from "./Modal.svelte";
   import Seg from "./Seg.svelte";
@@ -32,6 +33,7 @@
   const multi = $derived(chosen.length > 1);
   const range = $derived(multi && chosen.length < session.pages.length ? chosen.map(i => i + 1).join(", ") : "");
   let tool = $state<"perspective" | "markup" | null>(null);
+  let review = $state<"pages" | "items" | null>(null);
   let split = $state(false);
   let vertical = $state(true);
   let cut = $state(50);
@@ -364,6 +366,8 @@
         <MenuSeparator />
         <MenuItem disabled={chosen.length !== 1} onSelect={() => tool = "markup"}>Mark up…</MenuItem>
         <MenuItem disabled={chosen.length !== 1} onSelect={() => tool = "perspective"}>Correct perspective…</MenuItem>
+        <MenuItem disabled={!session.pages.length} onSelect={() => review = "pages"}>Review blanks and duplicates…</MenuItem>
+        <MenuItem disabled={chosen.length !== 1} onSelect={() => review = "items"}>Extract items…</MenuItem>
         {#if selected !== null && !multi}
           <MenuSeparator />
           <MenuItem onSelect={() => print(String(selected! + 1))}>Print page {selected + 1}</MenuItem>
@@ -481,6 +485,12 @@
   <PageTools page={session.pages[selected]} index={selected} perspective={tool === "perspective"}
     onclose={() => tool = null} onmarked={r => { tool = null; landed(r); }}
     oncorrect={corners => { tool = null; edit(selected!, { Perspective: { corners } }); }} />
+{/if}
+
+{#if review}
+  <ReviewDialog {session} index={review === "items" ? selected : null} onclose={() => review = null}
+    ondelete={indices => { review = null; batch("Delete", "Removing pages", indices); }}
+    onextract={boxes => { review = null; batch({ Extract: boxes }, "Extracting items"); }} />
 {/if}
 
 {#if split && selected !== null}

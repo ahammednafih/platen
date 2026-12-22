@@ -31,6 +31,7 @@ export interface ExportOpts {
   max_mb: number | null; searchable: boolean;
 }
 export interface Rect { x: number; y: number; w: number; h: number }
+export interface Flags { blank: number[]; duplicates: [number, number][] }
 export type PageAction = { Apply: Edit } | "Fill" | "Delete" | { Split: { vertical: boolean; at: number } } | { Extract: Rect[] };
 export type Edit = { Perspective: { corners: number[][] } } | "Cleanup" | { FineTune: { brightness: number; contrast: number; degrees: number } } | "RotateLeft" | "RotateRight" | "Rotate180" | "Straighten" | "Crop" | "Gray" | "BlackWhite" | "Colour"
   | { CropTo: { x: number; y: number; w: number; h: number } }
@@ -117,6 +118,8 @@ export const api = {
   printPreview: async (job: PrintJob, slot: number, dpi?: number) =>
     URL.createObjectURL(new Blob([bytes(await invoke<ArrayBuffer | number[]>("print_preview", { job, slot, dpi }))], { type: "image/jpeg" })),
   print: (job: PrintJob, skip = 0) => invoke<number>("print", { job, skip }),
+  detectItems: (path: string) => invoke<Rect[]>("detect_items", { path }),
+  reviewPages: () => invoke<Flags>("review_pages"),
   copyReset: () => invoke<void>("copy_reset"),
   copyScan: (area: Area, color: boolean) => invoke<string>("copy_scan", { area, color }),
   copyLongTop: (color: boolean) => invoke<TopHalf>("copy_long_top", { color }),
