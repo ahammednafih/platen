@@ -49,3 +49,33 @@ fn changes_several_pages_in_one_undo_step() {
     assert!(back.can_redo);
     p.close_session();
 }
+
+#[test]
+fn redaction_leaves_nothing_behind_in_the_page_or_a_new_export() {
+    let (p, root, _turn) = app();
+    let page = scan(&p, &root, "redact", 1).pages[0].clone();
+    p.edit_page(0, Edit::Gray).unwrap();
+    let gray = p.session().unwrap().pages[0].clone();
+    assert!(gray.color.is_some());
+    let area = Bounds { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
+    assert!(p.mark_page(0, page.file, vec![Mark::Redact { area }]).is_err());
+    let marked = p.mark_page(0, gray.file, vec![Mark::Redact { area }]).unwrap().session.pages[0].clone();
+    assert!(marked.color.is_none());
+    assert!(session::load_rgb(Path::new(&marked.path)).unwrap().pixels().all(|p| p[0] < 6));
+    assert!(p.edit_page(0, Edit::Colour).is_err());
+    p.close_session();
+}
+
+#[test]
+fn flags_repeats_and_extracts_items() {
+    let (p, root, _turn) = app();
+    let s = scan(&p, &root, "review", 2);
+    p.import_files(vec![image(&root, "again.png", 160, 90, 40), image(&root, "blank.png", 160, 90, 255)], None).unwrap();
+    let flags: Vec<_> = p.review_pages().unwrap().into_iter().map(|f| (f.index, f.same_as)).collect();
+    assert_eq!(flags, [(2, Some(0)), (3, None)]);
+    let half = |x| Bounds { x, y: 0.0, w: 0.5, h: 1.0 };
+    let cut = p.change_pages(vec![1], PageAction::Extract { items: vec![half(0.0), half(0.5)] }).unwrap();
+    assert_eq!(cut.pages.iter().map(|p| p.w).collect::<Vec<_>>(), [160, 80, 80, 160, 160]);
+    assert_eq!(cut.pages[0].file, s.pages[0].file);
+    p.close_session();
+}

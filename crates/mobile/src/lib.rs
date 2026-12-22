@@ -7,7 +7,7 @@ use platen_core::escl::Scanner;
 use platen_core::history::History;
 use platen_core::ipp::Printer;
 use platen_core::session::{self, Session};
-use platen_core::{adjust, copy, device, maintenance, pages, pdfedit, presets, printjob, render, sheet, webui};
+use platen_core::{adjust, copy, detect, device, maintenance, pages, pdfedit, presets, printjob, render, sheet, webui};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -246,6 +246,33 @@ impl Platen {
             *pages = changed;
             Ok(())
         })
+    }
+
+    /// Bake marks into a new image. `file` is the page the marks were drawn on, in case it changed since.
+    pub fn mark_page(&self, index: u32, file: String, marks: Vec<Mark>) -> Result<PageResult> {
+        let changed = || fail("That page changed. Reopen markup.");
+        let (dir, page) = (self.session_dir()?, self.page(index)?);
+        if page.file != file {
+            return Err(changed());
+        }
+        let marks: Vec<pages::Mark> = marks.into_iter().map(Into::into).collect();
+        let marked = pages::mark(&dir, &page, &marks)?;
+        let session = self.edit(|pages| {
+            *pages.get_mut(index as usize).filter(|p| p.file == file).ok_or_else(changed)? = marked;
+            Ok(())
+        })?;
+        Ok(PageResult { session, index, note: "Applied markup".into() })
+    }
+
+    /// Pages that look blank or repeat an earlier one, for the user to check.
+    pub fn review_pages(&self) -> Result<Vec<PageFlag>> {
+        let s = self.snapshot()?;
+        Ok(types::flags(detect::review(&s.dir, &s.pages)?))
+    }
+
+    /// Separate photos, cards or receipts on a scan, as fractions of it.
+    pub fn detect_items(&self, path: String) -> Result<Vec<Bounds>> {
+        Ok(detect::items(&session::load_rgb(Path::new(&path))?).into_iter().map(Into::into).collect())
     }
 
     /// The paper's rectangle on a page, as fractions, for the crop tool's Auto.

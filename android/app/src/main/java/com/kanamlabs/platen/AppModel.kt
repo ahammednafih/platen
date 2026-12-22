@@ -11,6 +11,8 @@ import com.kanamlabs.platen.core.DeviceStatus
 import com.kanamlabs.platen.core.Draft
 import com.kanamlabs.platen.core.Edit
 import com.kanamlabs.platen.core.ExportOpts
+import com.kanamlabs.platen.core.Mark
+import com.kanamlabs.platen.core.Page
 import com.kanamlabs.platen.core.PageAction
 import com.kanamlabs.platen.core.PageResult
 import com.kanamlabs.platen.core.PlatenException
@@ -274,6 +276,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     fun cancelScan() = viewModelScope.launch(Dispatchers.IO) { platen.cancelScan() }
 
     fun edit(index: Int, edit: Edit) = work("Working", { platen.editPage(index.toUInt(), edit) }, ::placed)
+
+    fun mark(index: Int, page: Page, marks: List<Mark>) = work("Applying markup", { platen.markPage(index.toUInt(), page.file, marks) }, ::placed)
 
     fun fill(index: Int) = work("Filling edges", { platen.fillPage(index.toUInt()) }, ::placed)
 

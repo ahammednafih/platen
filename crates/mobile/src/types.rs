@@ -319,12 +319,60 @@ pub struct Bounds {
     pub h: f32,
 }
 
+impl From<Bounds> for pages::Rect {
+    fn from(b: Bounds) -> Self {
+        pages::Rect { x: b.x, y: b.y, w: b.w, h: b.h }
+    }
+}
+
+impl From<pages::Rect> for Bounds {
+    fn from(r: pages::Rect) -> Self {
+        Bounds { x: r.x, y: r.y, w: r.w, h: r.h }
+    }
+}
+
 #[derive(uniffi::Enum)]
 pub enum PageAction {
     Apply { edit: Edit },
     Fill,
     Delete,
     Split { vertical: bool, at: f32 },
+    /// Replace one page with a page for each box.
+    Extract { items: Vec<Bounds> },
+}
+
+/// Areas are fractions of the page.
+#[derive(uniffi::Enum)]
+pub enum Mark {
+    Redact { area: Bounds },
+    Highlight { area: Bounds },
+    /// A transparent PNG stretched over the area: text or a signature.
+    Ink { area: Bounds, png: Vec<u8> },
+}
+
+impl From<Mark> for pages::Mark {
+    fn from(m: Mark) -> Self {
+        match m {
+            Mark::Redact { area } => pages::Mark::Redact(area.into()),
+            Mark::Highlight { area } => pages::Mark::Highlight(area.into()),
+            Mark::Ink { area, png } => pages::Mark::Ink(area.into(), png),
+        }
+    }
+}
+
+/// A page worth checking: possibly blank, or the same as the earlier page `same_as`.
+#[derive(uniffi::Record)]
+pub struct PageFlag {
+    pub index: u32,
+    pub same_as: Option<u32>,
+}
+
+pub fn flags(f: platen_core::detect::Flags) -> Vec<PageFlag> {
+    let blank = f.blank.into_iter().map(|i| PageFlag { index: i as u32, same_as: None });
+    let same = f.duplicates.into_iter().map(|(i, first)| PageFlag { index: i as u32, same_as: Some(first as u32) });
+    let mut out: Vec<PageFlag> = blank.chain(same).collect();
+    out.sort_by_key(|f| f.index);
+    out
 }
 
 impl From<PageAction> for pages::Action {
@@ -334,6 +382,7 @@ impl From<PageAction> for pages::Action {
             PageAction::Fill => pages::Action::Fill,
             PageAction::Delete => pages::Action::Delete,
             PageAction::Split { vertical, at } => pages::Action::Split { vertical, at },
+            PageAction::Extract { items } => pages::Action::Extract(items.into_iter().map(Into::into).collect()),
         }
     }
 }

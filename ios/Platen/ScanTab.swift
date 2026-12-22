@@ -16,6 +16,7 @@ struct ScanActions: ToolbarContent {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("More", systemImage: "ellipsis") {
                     if !s.pages.isEmpty { Button("Select pages", systemImage: "checkmark.circle") { model.selection = [] } }
+                    if !s.pages.isEmpty { Button("Review blanks and duplicates", systemImage: "doc.text.magnifyingglass") { model.reviewing = true } }
                     Button("Rename", systemImage: "pencil") { model.renamingScan = true }
                     Button("Close scan", systemImage: "xmark") { model.closeScan() }
                 }
@@ -32,6 +33,7 @@ struct ScanTab: View {
         Group {
             if let s = model.session { SessionPane(session: s) } else { StartPane() }
         }
+        .sheet(isPresented: $model.reviewing) { ReviewView() }
         .nameAlert("Rename scan", shown: $model.renamingScan, initial: model.session?.name ?? "") { model.rename($0) }
     }
 }
