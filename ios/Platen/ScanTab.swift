@@ -42,19 +42,21 @@ struct ScanTab: View {
 private struct StartPane: View {
     @Environment(AppModel.self) private var model
     @State private var name = ""
+    @State private var query = ""
+    @State private var picked: Set<String>?
+    @State private var deleting: [String] = []
 
     var body: some View {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        let shown = model.drafts.filter { q.isEmpty || $0.name.localizedCaseInsensitiveContains(q) }
         ScrollView {
-            VStack(spacing: 14) {
+            LazyVStack(spacing: 14) {
                 GlassBed {
                     VStack(spacing: 20) {
                         SheetGlyph(kind: .empty, width: 88).padding(.top, 8)
                         Text("Put a page on the glass").font(.title2.bold()).multilineTextAlignment(.center)
-                        TextField("Name (optional)", text: $name)
+                        field("Name (optional)", text: $name)
                             .accessibilityLabel("Scan name, optional")
-                            .textFieldStyle(.plain)
-                            .padding(14)
-                            .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 14))
                             .submitLabel(.go)
                             .onSubmit(start)
                         Button(action: start) {
@@ -67,8 +69,29 @@ private struct StartPane: View {
                 }
                 .padding(.bottom, 8)
                 if !model.drafts.isEmpty {
-                    Text("Pick up where you left off").font(.headline).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 4).accessibilityAddTraits(.isHeader)
-                    ForEach(model.drafts, id: \.name) { DraftRow(draft: $0) }
+                    HStack {
+                        Text("Pick up where you left off").font(.headline).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        Button(picked == nil ? "Select" : "Done") { picked = picked == nil ? [] : nil }
+                    }
+                    .padding(.horizontal, 4)
+                    if model.drafts.count > 4 || !query.isEmpty { field("Search drafts", text: $query) }
+                    if let picked {
+                        HStack {
+                            Button(picked.count == shown.count ? "None" : "All") { self.picked = picked.count == shown.count ? [] : Set(shown.map(\.name)) }
+                            Spacer()
+                            Button("Delete \(picked.count)", systemImage: "trash", role: .destructive) { deleting = shown.map(\.name).filter(picked.contains) }
+                                .disabled(picked.isEmpty)
+                        }
+                        .padding(.horizontal, 4)
+                    }
+                    if shown.isEmpty { Text("No matching drafts.").foregroundStyle(.secondary) }
+                    ForEach(shown, id: \.name) { d in
+                        DraftRow(draft: d, picked: picked.map { $0.contains(d.name) }) {
+                            if picked == nil { return model.newScan(d.name) }
+                            if picked?.remove(d.name) == nil { picked?.insert(d.name) }
+                        } onDelete: { deleting = [d.name] }
+                    }
                 }
             }
             .padding(16)
@@ -76,6 +99,24 @@ private struct StartPane: View {
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
+        .onChange(of: query) { if picked != nil { picked = [] } }
+        .alert("Delete \(deleting.count == 1 ? "this draft" : "\(deleting.count) drafts")?", isPresented: Binding(get: { !deleting.isEmpty }, set: { if !$0 { deleting = [] } })) {
+            let names = deleting
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) {
+                model.deleteDrafts(names)
+                picked = nil
+            }
+        } message: {
+            Text("\(deleting.count == 1 ? "\(deleting.first ?? ""): " : "")Working scans will be permanently deleted. Exported files will be kept.")
+        }
+    }
+
+    private func field(_ label: String, text: Binding<String>) -> some View {
+        TextField(label, text: text)
+            .textFieldStyle(.plain)
+            .padding(14)
+            .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 14))
     }
 
     private func start() {
@@ -86,16 +127,20 @@ private struct StartPane: View {
 }
 
 private struct DraftRow: View {
-    @Environment(AppModel.self) private var model
     let draft: Draft
-    @State private var cover: String?
+    let picked: Bool?
+    let onOpen: () -> Void
+    let onDelete: () -> Void
 
     var body: some View {
         HStack(spacing: 16) {
-            Button { model.newScan(draft.name) } label: {
+            Button(action: onOpen) {
                 HStack(spacing: 16) {
+                    if let picked {
+                        Image(systemName: picked ? "checkmark.circle.fill" : "circle").font(.title2).foregroundStyle(picked ? Color.accentColor : .secondary)
+                    }
                     Group {
-                        if let cover {
+                        if let cover = draft.preview {
                             Paper { FileImage(path: cover, width: 160, fill: true) }
                         } else {
                             SheetGlyph(kind: .empty, width: 52)
@@ -112,23 +157,17 @@ private struct DraftRow: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityHint("Opens the draft")
-            Button("Delete draft \(draft.name)", systemImage: "trash", role: .destructive) { model.deleteDraft(draft.name) }
-                .labelStyle(.iconOnly)
-                .foregroundStyle(.secondary)
-                .frame(minWidth: 44, minHeight: 44)
+            .accessibilityHint(picked == nil ? "Opens the draft" : "")
+            .accessibilityAddTraits(picked == true ? .isSelected : [])
+            if picked == nil {
+                Button("Delete draft \(draft.name)", systemImage: "trash", role: .destructive, action: onDelete)
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: 44, minHeight: 44)
+            }
         }
         .padding(12)
         .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 20))
-        .task(id: draft.pages) { cover = firstPage() }
-    }
-
-    private func firstPage() -> String? {
-        let dir = model.scansDir.appendingPathComponent(draft.name).appendingPathComponent("pages")
-        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        return files.filter { ["jpg", "png"].contains($0.pathExtension) }
-            .min { ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantFuture) < ((try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantFuture) }?
-            .path
     }
 }
 

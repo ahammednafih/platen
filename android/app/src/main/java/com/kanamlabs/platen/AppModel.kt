@@ -280,7 +280,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         show(null)
     }
 
-    fun deleteDraft(name: String) = work(null, { platen.deleteDraft(name) }) { d -> _state.update { it.copy(drafts = d) } }
+    fun deleteDrafts(names: List<String>) = work("Deleting", { names.forEach { platen.deleteDraft(it) } }) { _state.update { it.copy(drafts = platen.drafts()) } }
 
     fun rename(name: String) = work(null, { platen.renameSession(name) }, ::show)
 
