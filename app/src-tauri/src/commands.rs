@@ -8,6 +8,7 @@ use platen_core::ipp::{Ink, Printer, Status};
 use platen_core::maintenance::{self, Inks, Strength};
 use platen_core::presets::{self, Preset};
 use platen_core::session::{ExportOpts, Page, Session};
+use platen_core::passport::{self, Layout, Part};
 use platen_core::{pushscan, webui};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -340,6 +341,33 @@ pub async fn scan_bottom(st: State<'_, AppState>, top: TopHalf, replace: Option<
     let (sc, set, dir) = (scanner(&st)?, *st.settings.lock().unwrap(), session_dir(&st)?);
     let c = blocking(move || capture::scan_bottom(&sc, set, &dir, &top)).await?;
     place(&st, c, replace, at)
+}
+
+#[tauri::command]
+pub fn passport_layout() -> Layout {
+    passport::last_layout()
+}
+
+#[tauri::command]
+pub async fn passport_scan(st: State<'_, AppState>, layout: Layout, part: Part) -> Res<PathBuf> {
+    let (sc, set, dir) = (scanner(&st)?, *st.settings.lock().unwrap(), session_dir(&st)?);
+    blocking(move || passport::scan(&sc, set, layout, part, &dir)).await
+}
+
+/// Lay out the three passport scans and add the sheets at `at` (else at the end), as one undo step.
+#[tauri::command]
+pub async fn passport_finish(st: State<'_, AppState>, layout: Layout, parts: [PathBuf; 3], at: Option<usize>) -> Res<PageResult> {
+    let (set, dir) = (*st.settings.lock().unwrap(), session_dir(&st)?);
+    let sheets = blocking(move || passport::finish(set, layout, &parts, &dir)).await?;
+    passport::remember_layout(layout);
+    let note = if sheets.len() == 1 { "Passport page added".into() } else { format!("{} passport pages added", sheets.len()) };
+    let mut index = 0;
+    let session = edit(&st, |pages| {
+        index = at.unwrap_or(pages.len()).min(pages.len());
+        pages.splice(index..index, sheets.into_iter().map(|c| c.page));
+        Ok(())
+    })?;
+    Ok(PageResult { session, index, note })
 }
 
 #[tauri::command]

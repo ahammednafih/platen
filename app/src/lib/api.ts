@@ -19,6 +19,8 @@ export interface Page { file: string; kind: Kind; dpi: number; w: number; h: num
 export interface SessionView { temporary: boolean; name: string; dir: string; pages: Page[]; can_undo?: boolean; can_redo?: boolean }
 export interface PageResult { session: SessionView; index: number; note: string }
 export interface TopHalf { path: string; stem: string; secs: number }
+export type PassportLayout = "OnePage" | "TwoPages" | "Shrunk";
+export type PassportPart = "Cover" | "Photo" | "Address";
 export interface Device { name: string; host: string }
 export interface Ink { name: string; level: number }
 export type Inks = "Black" | "Colour" | "All";
@@ -91,6 +93,9 @@ export const api = {
   importFiles: (paths: string[], at?: number) => invoke<PageResult>("import_files", { paths, at }),
   scanTop: () => invoke<TopHalf>("scan_top"),
   scanBottom: (top: TopHalf, slot: Slot = {}) => invoke<PageResult>("scan_bottom", { top, ...slot }),
+  passportLayout: () => invoke<PassportLayout>("passport_layout"),
+  passportScan: (layout: PassportLayout, part: PassportPart) => invoke<string>("passport_scan", { layout, part }),
+  passportFinish: (layout: PassportLayout, parts: string[], at?: number) => invoke<PageResult>("passport_finish", { layout, parts, at }),
   fillPage: (index: number) => invoke<PageResult>("fill_page", { index }),
   scanToPrint: (pages = "") => invoke<string>("scan_to_print", { pages }),
   changePages: (indices: number[], action: PageAction) => invoke<SessionView>("change_pages", { indices, action }),
