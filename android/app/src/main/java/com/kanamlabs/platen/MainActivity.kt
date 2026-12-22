@@ -118,6 +118,7 @@ fun AppRoot(model: AppModel, state: AppState, incoming: List<File>, onIncomingTa
     var tab by rememberSaveable { mutableStateOf(Tab.Scan) }
     var showDevice by rememberSaveable { mutableStateOf(false) }
     var printFiles by remember { mutableStateOf<List<File>>(emptyList()) }
+    var actualSize by remember { mutableStateOf(false) }
     var shrinkFile by remember { mutableStateOf<Pair<File, String?>?>(null) }
     var switching by remember { mutableStateOf(false) }
 
@@ -125,6 +126,7 @@ fun AppRoot(model: AppModel, state: AppState, incoming: List<File>, onIncomingTa
     LaunchedEffect(incoming) {
         if (incoming.isEmpty()) return@LaunchedEffect
         printFiles = incoming
+        actualSize = false
         tab = Tab.Print
         onIncomingTaken()
     }
@@ -147,6 +149,13 @@ fun AppRoot(model: AppModel, state: AppState, incoming: List<File>, onIncomingTa
     }
 
     if (switching) PrinterSheet(model, state, onSettings = { switching = false; showDevice = true }, onDismiss = { switching = false })
+
+    fun print(file: File, actual: Boolean = false) {
+        printFiles = listOf(file)
+        actualSize = actual
+        tab = Tab.Print
+    }
+    state.sheet?.let { SheetLayoutScreen(model, state, it, onPrint = { f -> print(f, actual = true) }, onDismiss = { model.layOut(null) }) }
 
     val wide = isWide()
     fun select(t: Tab) {
@@ -224,12 +233,12 @@ fun AppRoot(model: AppModel, state: AppState, incoming: List<File>, onIncomingTa
         ) { padding ->
             AnimatedContent(tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab") { t ->
                 when (t) {
-                    Tab.Scan -> ScanTab(model, state, padding, onPrint = { printFiles = listOf(it); tab = Tab.Print })
+                    Tab.Scan -> ScanTab(model, state, padding, onPrint = { print(it) })
                     Tab.Copy -> CopyTab(model, state, padding)
-                    Tab.Print -> PrintTab(model, state, padding, printFiles, onFiles = { printFiles = it })
+                    Tab.Print -> PrintTab(model, state, padding, printFiles, actualSize, onFiles = { printFiles = it })
                     Tab.Files -> FilesTab(
                         model, state, padding,
-                        onPrint = { printFiles = listOf(it); tab = Tab.Print },
+                        onPrint = { print(it) },
                         onShrink = { file, folder -> shrinkFile = file to folder },
                     )
                 }

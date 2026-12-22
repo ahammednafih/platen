@@ -51,8 +51,7 @@ private enum CopyKind: String, CaseIterable, Identifiable {
              ("Put the third page face down on the glass. It goes bottom left.", "Scan page 3"),
              ("Put the fourth page face down on the glass. The copy prints right after this scan.", "Scan page 4")]
         case .idCard:
-            [("Put the card face down in the top half of the glass, a little away from the corner.", "Scan front"),
-             ("Turn the card over and put it back in the same spot. The copy prints right after this scan.", "Scan back")]
+            [("Scan both sides of the card, check the sheet, then print it.", "Set up ID card")]
         case .poster:
             [("Put the page face down on the glass, top edge against the far edge. It prints across several sheets.", "Scan and print poster")]
         case .long:
@@ -123,32 +122,39 @@ struct CopyTab: View {
                     }
                     .pickerStyle(.segmented)
                 }
-                Stepper("Copies: \(copies)", value: $copies, in: 1...99)
                 Picker("Colour", selection: $color) {
                     Text("Black and white").tag(false)
                     Text("Colour").tag(true)
                 }
                 .pickerStyle(.segmented)
-                VStack(alignment: .leading) {
-                    let d = Int(density)
-                    let spoken = d > 0 ? "+\(d) darker" : d < 0 ? "\(d) lighter" : "normal"
-                    Text("Density: \(spoken)").accessibilityHidden(true)
-                    Slider(value: $density, in: -3...3, step: 1) { Text("Density") }
-                        .accessibilityValue(spoken)
-                }
-                .sensoryFeedback(.selection, trigger: density)
-                Picker("Background", selection: $background) {
-                    Text("Keep").tag(0)
-                    Text("Low").tag(1)
-                    Text("Medium").tag(2)
-                    Text("High").tag(3)
-                }
+                if kind != .idCard { tuning }
             }
-            Section("Paper") { PaperSection(caps: model.printCaps, media: $media, quality: $quality, mediaType: $mediaType) }
+            if kind != .idCard {
+                Section("Paper") { PaperSection(caps: model.printCaps, media: $media, quality: $quality, mediaType: $mediaType) }
+            }
         }
         .onAppear { if let d = model.printCaps?.mediaDefault, media == "iso_a4_210x297mm" { media = d } }
         .onDisappear { if busy == nil { reset() } }
         .sensoryFeedback(.selection, trigger: kind)
+    }
+
+    @ViewBuilder
+    private var tuning: some View {
+        Stepper("Copies: \(copies)", value: $copies, in: 1...99)
+        VStack(alignment: .leading) {
+            let d = Int(density)
+            let spoken = d > 0 ? "+\(d) darker" : d < 0 ? "\(d) lighter" : "normal"
+            Text("Density: \(spoken)").accessibilityHidden(true)
+            Slider(value: $density, in: -3...3, step: 1) { Text("Density") }
+                .accessibilityValue(spoken)
+        }
+        .sensoryFeedback(.selection, trigger: density)
+        Picker("Background", selection: $background) {
+            Text("Keep").tag(0)
+            Text("Low").tag(1)
+            Text("Medium").tag(2)
+            Text("High").tag(3)
+        }
     }
 
     private func modeCard(_ k: CopyKind) -> some View {
@@ -226,6 +232,7 @@ struct CopyTab: View {
     }
 
     private func go() {
+        if kind == .idCard { return model.sheet = SheetRequest(format: .card, color: color, canAdd: false) }
         log = nil
         busy = "Scanning"
         let platen = model.platen
@@ -239,8 +246,7 @@ struct CopyTab: View {
                 } else if kind == .long, let top {
                     scans.append(try await off { try platen.copyLongBottom(top: top, color: color) })
                 } else {
-                    let area: Area = kind == .idCard ? .halfTop : .size(size: original)
-                    scans.append(try await off { try platen.copyScan(area: area, color: color) })
+                    scans.append(try await off { try platen.copyScan(area: .size(size: original), color: color) })
                 }
                 if step < kind.steps.count - 1 {
                     self.step += 1
@@ -262,11 +268,6 @@ struct CopyTab: View {
     private func finish() async throws {
         let platen = model.platen
         var files = kind == .long ? [scans.last!] : scans
-        if kind == .idCard {
-            busy = "Placing front and back"
-            let (front, back) = (scans[0], scans[1])
-            files = [try await off { try platen.copyIdCard(front: front, back: back) }]
-        }
         if kind == .poster {
             busy = "Making the poster"
             let (first, n, media) = (files[0], UInt32(posterSize), media)
@@ -278,11 +279,7 @@ struct CopyTab: View {
             files = try await off { try platen.copyTone(files: input, density: d, background: bg) }
         }
         busy = "Printing"
-        let scale: Scale = switch kind {
-        case .one: scaleMode.scale(percent)
-        case .idCard: .actual
-        default: .fit
-        }
+        let scale: Scale = kind == .one ? scaleMode.scale(percent) : .fit
         let nup: UInt32 = kind == .twoInOne ? 2 : kind == .fourInOne ? 4 : 1
         let job = PrintJob(files: files, ranges: "", subset: .all, reverse: false, nup: nup, scale: scale, collate: true, clean: false,
                            opts: PrintOpts(copies: UInt32(copies), color: color, media: media, scaling: "fit", quality: quality, mediaType: mediaType, borderless: false))

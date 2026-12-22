@@ -30,7 +30,11 @@ struct SelectionBar: View {
                     Button("Split…", systemImage: "rectangle.split.2x1") { splitting = true }
                     Button("Fill torn edges", systemImage: "square.dashed") { model.change(.fill) }
                     Button("Remove specks", systemImage: "sparkles") { model.change(.apply(edit: .despeckle(dpi: 300))) }
-                    Divider()
+                    Section("A4 sheet") {
+                        if chosen.count == 2 { Button("ID card…", systemImage: "person.text.rectangle") { model.layOut(.card) } }
+                        if chosen.count == 1 { Button("Photo sheet…", systemImage: "square.grid.3x3") { model.layOut(.photo) } }
+                        if chosen.count <= 16 { Button("Combine on A4…", systemImage: "rectangle.grid.1x2") { model.layOut(.pages) } }
+                    }
                     Button("Gray", systemImage: "circle.lefthalf.filled") { model.change(.apply(edit: .gray)) }
                     Button("Black and white", systemImage: "circle.righthalf.filled") { model.change(.apply(edit: .blackWhite)) }
                     if chosen.contains(where: { pages[$0].color != nil }) {

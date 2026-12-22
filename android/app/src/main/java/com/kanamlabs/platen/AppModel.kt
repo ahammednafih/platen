@@ -20,6 +20,7 @@ import com.kanamlabs.platen.core.Preset
 import com.kanamlabs.platen.core.PrintCaps
 import com.kanamlabs.platen.core.SessionView
 import com.kanamlabs.platen.core.Settings
+import com.kanamlabs.platen.core.SheetFormat
 import com.kanamlabs.platen.core.TopHalf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -57,6 +58,7 @@ data class AppState(
     val searching: Boolean = false,
     val keepDays: Int = 0,
     val selection: Set<String>? = null,
+    val sheet: SheetRequest? = null,
 ) {
     val chosen: List<Int> get() = session?.pages.orEmpty().indices.filter { selection?.contains(session!!.pages[it].file) == true }
     val chosenRange: String get() = chosen.joinToString(", ") { "${it + 1}" }
@@ -244,6 +246,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(fresh = r.session.pages.getOrNull(r.index.toInt())?.file) }
         show(r.session)
         if (r.note.isNotBlank()) say(r.note)
+    }
+
+    fun layOut(request: SheetRequest?) = _state.update { it.copy(sheet = request) }
+
+    fun layOut(format: SheetFormat) {
+        val s = _state.value
+        val pages = s.session?.pages ?: return
+        layOut(SheetRequest(format, s.chosen.map { pages[it] }, s.chosen.lastOrNull()?.plus(1)))
+    }
+
+    fun sheetAdded(r: PageResult) {
+        select(null)
+        placed(r)
     }
 
     fun newScan(name: String? = null) = work(null, { platen.openSession(name) }, ::show)

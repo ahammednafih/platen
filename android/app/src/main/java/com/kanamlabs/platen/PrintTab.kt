@@ -116,13 +116,13 @@ private data class SrcPage(val file: File, val index: Int)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PrintTab(model: AppModel, state: AppState, padding: PaddingValues, files: List<File>, onFiles: (List<File>) -> Unit) {
+fun PrintTab(model: AppModel, state: AppState, padding: PaddingValues, files: List<File>, actualSize: Boolean, onFiles: (List<File>) -> Unit) {
     val scope = rememberCoroutineScope()
     var pages by remember { mutableStateOf<List<SrcPage>>(emptyList()) }
     var sel by remember { mutableStateOf<List<Boolean>>(emptyList()) }
     var ranges by remember { mutableStateOf("") }
     var nup by remember { mutableIntStateOf(1) }
-    var scaleMode by remember { mutableStateOf(ScaleMode.Fit) }
+    var scaleMode by remember { mutableStateOf(if (actualSize) ScaleMode.Actual else ScaleMode.Fit) }
     var percent by remember { mutableIntStateOf(100) }
     val scale = scaleOf(scaleMode, percent)
     var reverse by remember { mutableStateOf(false) }

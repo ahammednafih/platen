@@ -19,6 +19,7 @@ struct PrintTab: View {
     @State private var ranges = ""
     @State private var nup = 1
     @State private var scaleMode = ScaleMode.fit
+    @State private var sized: URL?
     @State private var percent = 100
     @State private var reverse = false
     @State private var copies = 1
@@ -55,6 +56,7 @@ struct PrintTab: View {
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 20, matching: .images)
         .onChange(of: photos) { loadPhotos() }
         .onAppear { if let d = model.printCaps?.mediaDefault, media == "iso_a4_210x297mm" { media = d } }
+        .onChange(of: files, initial: true) { matchScale() }
         .task(id: files) { await loadPages() }
         .task(id: planKey) { await updatePlan() }
         .fullScreenCover(item: Binding(get: { viewing.map(Slot.init) }, set: { viewing = $0?.index })) { slot in
@@ -296,6 +298,15 @@ struct PrintTab: View {
         pages = zip(list, counts).flatMap { f, n in (0..<n).map { SrcPage(file: f, index: $0) } }
         sel = pages.map { _ in true }
         ranges = ""
+    }
+
+    /// A finished A4 sheet prints at its real size; other files go back to fitting the paper.
+    private func matchScale() {
+        let sheet = model.actualSize.flatMap { files.contains($0) ? $0 : nil }
+        guard sheet != sized else { return }
+        sized = sheet
+        scaleMode = sheet == nil ? .fit : .actual
+        if sheet != nil { nup = 1 }
     }
 
     private func updatePlan() async {

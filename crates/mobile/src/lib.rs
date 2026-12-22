@@ -7,7 +7,7 @@ use platen_core::escl::Scanner;
 use platen_core::history::History;
 use platen_core::ipp::Printer;
 use platen_core::session::{self, Session};
-use platen_core::{adjust, copy, detect, device, maintenance, pages, pdfedit, presets, printjob, render, sheet, webui};
+use platen_core::{adjust, copy, detect, device, layout, maintenance, pages, pdf, pdfedit, presets, printjob, render, sheet, webui};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -275,6 +275,62 @@ impl Platen {
         Ok(detect::items(&session::load_rgb(Path::new(&path))?).into_iter().map(Into::into).collect())
     }
 
+    /// Straighten and crop a scanned card side. A page that is already card-shaped is only turned.
+    pub fn card_side(&self, path: String, dpi: u32) -> Result<CardSide> {
+        let img = session::load_rgb(Path::new(&path))?;
+        let (w, h) = (img.width() as f32, img.height() as f32);
+        let mut item = SheetItem { path, crop: Bounds { x: 0.0, y: 0.0, w: 1.0, h: 1.0 }, turns: 0, angle: 0.0 };
+        let mut hint = None;
+        if (w.max(h) / w.min(h) - 85.6 / 54.0).abs() < 0.025 {
+            item.turns = u8::from(h > w);
+        } else {
+            let (angle, bounds) = detect::card(&img);
+            match bounds.filter(|b| w / dpi as f32 > 4.0 || b.w * b.h > 0.67) {
+                Some(b) => {
+                    item.turns = u8::from(b.h * h > b.w * w);
+                    item.angle = (angle * 10.0).round() / 10.0;
+                    item.crop = b.into();
+                }
+                None => {
+                    let (cw, ch) = (85.6 * dpi as f32 / 25.4 / w, 54.0 * dpi as f32 / 25.4 / h);
+                    if cw <= 1.0 && ch <= 1.0 {
+                        item.crop = Bounds { x: (1.0 - cw) / 2.0, y: (1.0 - ch) / 2.0, w: cw, h: ch };
+                    }
+                    hint = Some("Check the crop. Card edges weren’t clear.".into());
+                }
+            }
+        }
+        Ok(CardSide { item, w: img.width(), h: img.height(), hint })
+    }
+
+    /// JPEG of the sheet at screen resolution. Fails with the reason when it won't fit on A4.
+    pub fn sheet_preview(&self, sheet: SheetLayout) -> Result<Vec<u8>> {
+        Ok(session::encode_rgb(&layout::Layout::from(sheet).compose(90)?, 92)?)
+    }
+
+    pub fn add_sheet(&self, sheet: SheetLayout, at: Option<u32>) -> Result<PageResult> {
+        let dir = self.session_dir()?;
+        let img = layout::Layout::from(sheet).compose(300)?;
+        let file = format!("{}_sheet.jpg", Session::new_stem());
+        std::fs::write(dir.join("pages").join(&file), session::encode_rgb(&img, 95)?)?;
+        if self.session_dir()? != dir {
+            return Err(fail("The open scan changed"));
+        }
+        let page = session::Page { file, kind: session::Kind::A4, w: img.width(), h: img.height(), dpi: 300, secs: 0.0, color: None };
+        self.place(Captured { page, note: "Added A4 sheet".into() }, None, at)
+    }
+
+    /// The sheet as a PDF called `name` in the cache, for printing or saving.
+    pub fn sheet_pdf(&self, sheet: SheetLayout, name: String) -> Result<String> {
+        session::check_name(&name)?;
+        let data = session::encode_rgb(&layout::Layout::from(sheet).compose(300)?, 95)?;
+        let dir = device::cache_dir().join("print");
+        std::fs::create_dir_all(&dir)?;
+        let out = dir.join(format!("{name}.pdf"));
+        pdf::write(&out, &[pdf::JpegPage { data, dpi: 300.0 }])?;
+        Ok(out.to_string_lossy().into_owned())
+    }
+
     /// The paper's rectangle on a page, as fractions, for the crop tool's Auto.
     pub fn paper_bounds(&self, index: u32) -> Result<Option<Bounds>> {
         let (dir, page) = (self.session_dir()?, self.page(index)?);
@@ -441,11 +497,6 @@ impl Platen {
     pub fn copy_long_bottom(&self, top: TopHalf, color: bool) -> Result<String> {
         let (sc, dir) = (self.scanner()?, self.copy_dir()?);
         Ok(copy::long_bottom(&sc, color, &dir, &top.into())?.to_string_lossy().into_owned())
-    }
-
-    pub fn copy_id_card(&self, front: String, back: String) -> Result<String> {
-        let dir = self.copy_dir()?;
-        Ok(copy::id_card(Path::new(&front), Path::new(&back), &dir)?.to_string_lossy().into_owned())
     }
 
     /// One scan enlarged across `n`×`n` sheets of the paper named by the IPP `media` keyword.

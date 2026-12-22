@@ -70,6 +70,7 @@ import com.kanamlabs.platen.core.PrintOpts
 import com.kanamlabs.platen.core.PrintProgress
 import com.kanamlabs.platen.core.Quality
 import com.kanamlabs.platen.core.Scale
+import com.kanamlabs.platen.core.SheetFormat
 import com.kanamlabs.platen.core.SizeId
 import com.kanamlabs.platen.core.Subset
 import com.kanamlabs.platen.core.TopHalf
@@ -94,7 +95,7 @@ private enum class CopyKind(val title: String, val short: String, val glyph: Gly
     ),
     IdCard(
         "ID card", "Both sides, actual size", Glyph.IdCard,
-        listOf("Put the card face down in the top half of the glass, a little away from the corner." to "Scan front", "Turn the card over and put it back in the same spot. The copy prints right after this scan." to "Scan back"),
+        listOf("Scan both sides of the card, check the sheet, then print it." to "Set up ID card"),
     ),
     Poster(
         "Poster", "One page across several sheets", Glyph.Poster,
@@ -145,7 +146,7 @@ fun CopyTab(model: AppModel, state: AppState, padding: PaddingValues) {
                 val path = when {
                     kind == CopyKind.Long && step == 0 -> model.platen.copyLongTop(color).also { top = it }.path
                     kind == CopyKind.Long -> model.platen.copyLongBottom(top!!, color)
-                    else -> model.platen.copyScan(if (kind == CopyKind.IdCard) Area.HalfTop else Area.Size(original), color)
+                    else -> model.platen.copyScan(Area.Size(original), color)
                 }
                 scans += path
             }
@@ -155,10 +156,6 @@ fun CopyTab(model: AppModel, state: AppState, padding: PaddingValues) {
             }
             var files = if (kind == CopyKind.Long) listOf(scans.last()) else scans.toList()
             withContext(Dispatchers.IO) {
-                if (kind == CopyKind.IdCard) {
-                    busy = "Placing front and back"
-                    files = listOf(model.platen.copyIdCard(scans[0], scans[1]))
-                }
                 if (kind == CopyKind.Poster) {
                     busy = "Making the poster"
                     files = model.platen.copyPoster(files.first(), posterSize.toUInt(), media)
@@ -168,11 +165,7 @@ fun CopyTab(model: AppModel, state: AppState, padding: PaddingValues) {
                     files = model.platen.copyTone(files, density, background.toUByte())
                 }
                 busy = "Printing"
-                val scale = when (kind) {
-                    CopyKind.One -> scaleOf(scaleMode, percent)
-                    CopyKind.IdCard -> Scale.Actual
-                    else -> Scale.Fit
-                }
+                val scale = if (kind == CopyKind.One) scaleOf(scaleMode, percent) else Scale.Fit
                 val job = PrintJob(files, "", Subset.ALL, false, when (kind) { CopyKind.TwoInOne -> 2u; CopyKind.FourInOne -> 4u; else -> 1u }, scale, true, false, PrintOpts(copies.toUInt(), color, media, "fit", quality, mediaType, false))
                 model.platen.print(job, object : PrintProgress {
                     override fun progress(done: UInt, total: UInt) {
@@ -241,7 +234,7 @@ fun CopyTab(model: AppModel, state: AppState, padding: PaddingValues) {
                     } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Button(
-                                onClick = { go() },
+                                onClick = { if (kind == CopyKind.IdCard) model.layOut(SheetRequest(SheetFormat.CARD, color = color, canAdd = false)) else go() },
                                 enabled = state.device != null,
                                 shapes = ButtonDefaults.shapes(),
                                 contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MediumContainerHeight),
@@ -268,14 +261,14 @@ fun CopyTab(model: AppModel, state: AppState, padding: PaddingValues) {
             }
             if (kind == CopyKind.One) ScalePicker(scaleMode, percent, { scaleMode = it }, { percent = it })
             if (kind == CopyKind.Poster) Labeled("Poster size") { Choice(listOf(2 to "2 × 2 sheets", 3 to "3 × 3 sheets"), posterSize, { posterSize = it }) }
-            Stepper("Copies", copies, 1..99) { copies = it }
+            if (kind != CopyKind.IdCard) Stepper("Copies", copies, 1..99) { copies = it }
             Labeled("Colour") { Choice(listOf(false to "Black and white", true to "Colour"), color, { color = it }) }
-            Labeled("Density: ${if (density > 0) "+$density darker" else if (density < 0) "$density lighter" else "normal"}") {
+            if (kind != CopyKind.IdCard) Labeled("Density: ${if (density > 0) "+$density darker" else if (density < 0) "$density lighter" else "normal"}") {
                 Slider(density.toFloat(), { v -> val d = Math.round(v); if (d != density) tick(); density = d }, valueRange = -3f..3f, steps = 5, modifier = Modifier.semantics { contentDescription = "Density" })
             }
-            Labeled("Background") { Choice(listOf(0 to "Keep", 1 to "Low", 2 to "Medium", 3 to "High"), background, { background = it }) }
+            if (kind != CopyKind.IdCard) Labeled("Background") { Choice(listOf(0 to "Keep", 1 to "Low", 2 to "Medium", 3 to "High"), background, { background = it }) }
         }
-        Section("Paper") { PaperAndQuality(state, media, { media = it }, quality, { quality = it }, mediaType, { mediaType = it }) }
+        if (kind != CopyKind.IdCard) Section("Paper") { PaperAndQuality(state, media, { media = it }, quality, { quality = it }, mediaType, { mediaType = it }) }
     }
     if (isTabletop()) {
         TabletopSplit(

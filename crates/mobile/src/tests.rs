@@ -79,3 +79,33 @@ fn flags_repeats_and_extracts_items() {
     assert_eq!(cut.pages[0].file, s.pages[0].file);
     p.close_session();
 }
+
+#[test]
+fn lays_out_card_sides_and_adds_the_sheet_as_one_step() {
+    let (p, root, _turn) = app();
+    p.open_session(Some("sheet".into())).unwrap();
+    let upright = image(&root, "front.png", 540, 856, 60);
+    let mut glass = image::RgbImage::from_pixel(1063, 709, image::Rgb([255; 3]));
+    image::imageops::replace(&mut glass, &image::RgbImage::from_pixel(1011, 638, image::Rgb([90; 3])), 26, 35);
+    let back = root.join("back.png");
+    glass.save(&back).unwrap();
+    let front = p.card_side(upright, 300).unwrap();
+    assert_eq!((front.item.turns, front.item.crop.w, front.hint.is_none()), (1, 1.0, true));
+    let back = p.card_side(back.to_string_lossy().into_owned(), 300).unwrap();
+    assert!(back.hint.is_none() && (back.item.crop.w - 0.95).abs() < 0.02, "{:?}", (back.hint, back.item.crop.w));
+    let blank = p.card_side(image(&root, "empty.png", 1063, 709, 255), 300).unwrap();
+    assert!(blank.hint.is_some() && blank.item.crop.w < 1.0);
+
+    let sheet = SheetLayout {
+        format: SheetFormat::Card, items: vec![front.item, back.item], columns: 2, repeat: 1,
+        gap: 8.0, margin: 10.0, center: true, marks: false, width: 35.0, height: 45.0,
+    };
+    assert!(!p.sheet_preview(sheet.clone()).unwrap().is_empty());
+    assert!(p.sheet_preview(SheetLayout { repeat: 9, ..sheet.clone() }).is_err());
+    let added = p.add_sheet(sheet.clone(), None).unwrap().session;
+    assert_eq!((added.pages[0].w, added.pages[0].h, added.pages[0].dpi), (2480, 3508, 300));
+    assert!(p.undo().unwrap().pages.is_empty());
+    assert!(p.sheet_pdf(sheet.clone(), "../out".into()).is_err());
+    assert!(p.sheet_pdf(sheet, "ID card".into()).unwrap().ends_with("ID card.pdf"));
+    p.close_session();
+}
