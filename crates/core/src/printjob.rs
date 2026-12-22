@@ -65,6 +65,20 @@ impl Plan {
     }
 }
 
+/// (sheet index in this pass, copies in this IPP request). A resumed run may
+/// start in the middle of an uncollated group of identical sheets.
+fn sequence(len: usize, copies: u32, collate: bool, skip: usize) -> Vec<(usize, u32)> {
+    let copies = copies.max(1) as usize;
+    if collate && len > 1 {
+        (skip..len * copies).map(|i| (i % len, 1)).collect()
+    } else {
+        (skip / copies..len).map(|i| {
+            let skipped = skip.saturating_sub(i * copies);
+            (i, (copies - skipped) as u32)
+        }).collect()
+    }
+}
+
 impl PrintJob {
     pub fn paper(&self) -> Paper {
         Paper::from_media(&self.opts.media).unwrap_or(Paper::A4)
@@ -124,7 +138,13 @@ impl PrintJob {
     }
 
     /// Like `run`, but stops sending sheets once `stop` is set.
-    pub fn run_until(&self, printer: &Printer, name: &str, stop: &std::sync::atomic::AtomicBool, mut progress: impl FnMut(usize, usize)) -> Result<Vec<i32>> {
+    pub fn run_until(&self, printer: &Printer, name: &str, stop: &std::sync::atomic::AtomicBool, progress: impl FnMut(usize, usize)) -> Result<Vec<i32>> {
+        self.run_from(printer, name, stop, 0, progress)
+    }
+
+    /// Resume at a physical sheet offset in this pass, after collation and reversal.
+    pub fn run_from(&self, printer: &Printer, name: &str, stop: &std::sync::atomic::AtomicBool, skip: usize, mut progress: impl FnMut(usize, usize)) -> Result<Vec<i32>> {
+        use std::sync::atomic::Ordering;
         let plan = self.plan()?;
         if plan.order.is_empty() {
             bail!("nothing to print with these settings");
@@ -134,18 +154,24 @@ impl PrintJob {
         // Fit leaves white margins; other scales must keep their size, so let the printer crop.
         let scaling = if self.scale == Scale::Fit { "fit" } else { "fill" };
         let opts = |color: bool, copies: u32| PrintOpts { copies, color, scaling: scaling.into(), ..self.opts.clone() };
-        let sends: Vec<(&[u8], PrintOpts)> = if self.collate && copies > 1 && sheets.len() > 1 {
-            (0..copies).flat_map(|_| sheets.iter().map(|(s, color)| (s.as_slice(), opts(*color, 1)))).collect()
-        } else {
-            sheets.iter().map(|(s, color)| (s.as_slice(), opts(*color, copies))).collect()
-        };
+        let sends = sequence(sheets.len(), copies, self.collate, skip);
+        anyhow::ensure!(!sends.is_empty(), "Choose a sheet in this pass");
+        let mut done = skip;
         let mut jobs = Vec::new();
-        for (i, (jpeg, opts)) in sends.iter().enumerate() {
-            if stop.load(std::sync::atomic::Ordering::Relaxed) {
-                bail!("stopped");
+        for (i, count) in sends {
+            if stop.load(Ordering::Relaxed) { break; }
+            let (jpeg, color) = &sheets[i];
+            let sent = printer.print_jpeg(jpeg, &opts(*color, count), &format!("{name} {}", done + 1));
+            if sent.is_err() && stop.load(Ordering::Relaxed) { break; }
+            jobs.push(sent?);
+            done += count as usize;
+            progress(done, plan.paper(copies));
+        }
+        if stop.load(Ordering::Relaxed) {
+            for &id in &jobs {
+                if id > 0 { let _ = printer.cancel_job(id); }
             }
-            jobs.push(printer.print_jpeg(jpeg, opts, &format!("{name} {}", i + 1))?);
-            progress(i + 1, sends.len());
+            bail!("stopped");
         }
         Ok(jobs)
     }
@@ -154,6 +180,14 @@ impl PrintJob {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resumes_at_a_sheet_within_a_copy_or_a_stack() {
+        assert_eq!(sequence(3, 2, true, 2), [(2, 1), (0, 1), (1, 1), (2, 1)]);
+        assert_eq!(sequence(3, 2, false, 3), [(1, 1), (2, 2)]);
+        assert_eq!(sequence(1, 3, true, 1), [(0, 2)]);
+        assert!(sequence(2, 2, true, 4).is_empty());
+    }
 
     #[test]
     fn gray_sheets_are_not_colour_but_a_coloured_stamp_is() {

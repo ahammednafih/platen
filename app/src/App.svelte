@@ -14,13 +14,18 @@
   import Start from "./lib/Start.svelte";
   import { Popover, PopoverContent, PopoverTrigger } from "@ui-sdk/svelte/popover";
   import { Radio, RadioGroup } from "@ui-sdk/svelte/radio";
-  import { api, type SessionView } from "./lib/api";
+  import { api, covered, type SessionView } from "./lib/api";
 
   type View = "scan" | "copy" | "print" | "library";
 
   let connected = $state(false);
   let session = $state<SessionView | null>(null);
   let exporting = $state(false);
+  let printLocked = $state(false);
+  let working = $state(false);
+  const locked = $derived(printLocked || working);
+  let actual = $state(false);
+  let deviceKey = $state("");
   let view = $state<View>("scan");
   let help = $state(false);
   // Files sent from Saved scans to the Print screen.
@@ -31,7 +36,7 @@
   // The device waits for this Mac after a press, so open a session and go to Scan right away.
   onMount(() => {
     const un = listen<{ seq: number }>("button-press", async (e) => {
-      if (exporting) return;
+      if (exporting || locked || covered()) return;
       view = "scan";
       if (!session) session = await api.openSession();
       press = e.payload.seq;
@@ -82,7 +87,7 @@
   }
 
   function onkey(e: KeyboardEvent) {
-    if (!e.metaKey || exporting) return;
+    if (!e.metaKey || locked || exporting || (covered() && !help)) return;
     if (e.key === "/") {
       help = !help;
       return e.preventDefault();
@@ -102,14 +107,14 @@
     <div class="brand"><span class="mark" aria-hidden="true"></span>Platen{#if import.meta.env.DEV}<span class="dev">Dev</span>{/if}</div>
     <nav>
       {#each nav as [v, label, key] (v)}
-        <button class:on={view === v} aria-current={view === v ? "page" : undefined} onclick={() => (view = v)} title="{label} (⌘{key})">
+        <button disabled={locked && view !== v} class:on={view === v} aria-current={view === v ? "page" : undefined} onclick={() => (view = v)} title="{label} (⌘{key})">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"><path d={icons[v]} /></svg>
           {label}
         </button>
       {/each}
     </nav>
     <div class="grow"></div>
-    <DevicePanel bind:connected />
+    <DevicePanel bind:connected bind:deviceKey />
     <div class="foot">
       <Popover>
         <PopoverTrigger class="ghost small">
@@ -131,13 +136,14 @@
   </aside>
 
   <main>
+    <div class="print" hidden={view !== "print"}>
+      <PrintScreen bind:locked={printLocked} active={view === "print"} {connected} {deviceKey} incoming={toPrint} {actual} onreceived={() => { toPrint = null; actual = false; }} />
+    </div>
     {#if view === "library"}
       <Library onprint={(p) => { toPrint = [p]; view = "print"; }} />
     {:else if view === "copy"}
-      <CopyScreen {connected} />
-    {:else if view === "print"}
-      <PrintScreen {connected} incoming={toPrint} onreceived={() => (toPrint = null)} />
-    {:else}
+      <CopyScreen bind:working {connected} />
+    {:else if view === "scan"}
       <div class="with-pane">
         <div class="col">
           {#if session}
@@ -146,7 +152,7 @@
             <Start onopen={(s) => (session = s)} />
           {/if}
         </div>
-        <aside class="pane scan-pane">
+        <aside class="pane scan-pane" inert={working}>
           <ScanSettings {connected} />
         </aside>
       </div>
@@ -195,7 +201,12 @@
   .foot :global(.accents [data-slot="radio"][data-checked]) { box-shadow: 0 0 0 2px var(--raised), 0 0 0 3.5px var(--text); }
   .foot :global(.accents [data-slot="radio"]:focus-visible) { outline: 2px solid var(--text); outline-offset: 2px; }
   main { min-width: 0; min-height: 0; overflow: hidden; }
+  .print { height: 100%; }
   .with-pane { display: flex; height: 100%; }
   .col { flex: 1; min-width: 0; overflow: auto; }
   .scan-pane { padding-top: 0; }
+  @media (max-width: 1080px) {
+    .shell { grid-template-columns: 174px minmax(0, 1fr); }
+    .scan-pane { width: 242px; }
+  }
 </style>

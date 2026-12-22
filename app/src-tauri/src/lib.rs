@@ -102,6 +102,7 @@ pub fn run() {
             files::trash_file,
             files::rename_file,
             printing::stage_file,
+            printing::print_defaults,
             printing::print_caps,
             printing::print_plan,
             printing::print_preview,
