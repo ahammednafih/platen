@@ -32,7 +32,7 @@ export interface ExportOpts {
 }
 export interface Rect { x: number; y: number; w: number; h: number }
 export type PageAction = { Apply: Edit } | "Fill" | "Delete" | { Split: { vertical: boolean; at: number } } | { Extract: Rect[] };
-export type Edit = "Cleanup" | { FineTune: { brightness: number; contrast: number; degrees: number } } | "RotateLeft" | "RotateRight" | "Rotate180" | "Straighten" | "Crop" | "Gray" | "BlackWhite" | "Colour"
+export type Edit = { Perspective: { corners: number[][] } } | "Cleanup" | { FineTune: { brightness: number; contrast: number; degrees: number } } | "RotateLeft" | "RotateRight" | "Rotate180" | "Straighten" | "Crop" | "Gray" | "BlackWhite" | "Colour"
   | { CropTo: { x: number; y: number; w: number; h: number } }
   | { Despeckle: { dpi: number } }
   | { Levels: { brightness: number; contrast: number } };
@@ -85,6 +85,7 @@ export const api = {
   scanToPrint: (pages = "") => invoke<string>("scan_to_print", { pages }),
   changePages: (indices: number[], action: PageAction) => invoke<SessionView>("change_pages", { indices, action }),
   paperBounds: (index: number) => invoke<[number, number, number, number] | null>("paper_bounds", { index }),
+  markPage: (index: number, file: string, layer: ArrayBuffer) => invoke<PageResult>("mark_page", layer, { headers: { index: String(index), file } }),
   editPage: (index: number, edit: Edit) => invoke<PageResult>("edit_page", { index, edit }),
   ocrLanguages: () => invoke<string[]>("ocr_languages"),
   deletePage: (index: number) => invoke<SessionView>("delete_page", { index }),

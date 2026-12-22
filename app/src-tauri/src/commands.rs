@@ -315,6 +315,26 @@ pub async fn edit_page(st: State<'_, AppState>, index: usize, edit: Edit) -> Res
 }
 
 #[tauri::command]
+pub async fn mark_page(st: State<'_, AppState>, request: tauri::ipc::Request<'_>) -> Res<PageResult> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err("Missing markup".into()); };
+    let index: usize = request.headers().get("index").and_then(|v| v.to_str().ok()?.parse().ok()).ok_or("Missing page")?;
+    let dir = session_dir(&st)?;
+    let page = st.session.lock().unwrap().as_ref().and_then(|s| s.pages.get(index).cloned()).ok_or("No such page")?;
+    let file = page.file.clone();
+    if request.headers().get("file").and_then(|v| v.to_str().ok()) != Some(file.as_str()) {
+        return Err("That page changed. Reopen markup.".into());
+    }
+    let png = data.clone();
+    let marked = blocking(move || platen_core::pages::annotate(&dir, &page, &png)).await?;
+    let session = edit(&st, |pages| {
+        let slot = pages.get_mut(index).filter(|p| p.file == file).ok_or("That page changed. Reopen markup.")?;
+        *slot = marked;
+        Ok(())
+    })?;
+    Ok(PageResult { session, index, note: "Applied markup".into() })
+}
+
+#[tauri::command]
 pub async fn change_pages(st: State<'_, AppState>, indices: Vec<usize>, action: platen_core::pages::Action) -> Res<SessionView> {
     let (dir, before) = {
         let g = st.session.lock().unwrap();

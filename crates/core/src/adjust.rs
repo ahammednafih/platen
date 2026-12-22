@@ -16,6 +16,7 @@ pub enum Edit {
     Straighten,
     FineTune { degrees: f32, brightness: f32, contrast: f32 },
     Cleanup,
+    Perspective { corners: [[f32; 2]; 4] },
     /// Trim to the paper, found from the dark lid around it.
     Crop,
     /// Keep a rectangle, in fractions of the page (0..=1) from the top-left.
@@ -86,6 +87,7 @@ pub fn apply(img: RgbImage, edit: Edit) -> Result<(RgbImage, String)> {
             let tilted = if degrees == 0.0 { img } else { rotate(&img, degrees.clamp(-15.0, 15.0), paper(&img)) };
             (levels(tilted, brightness, contrast), "adjusted".into())
         }
+        Edit::Perspective { corners } => (perspective(&img, corners)?, "corrected perspective".into()),
         Edit::Cleanup => {
             let mut clean = img;
             if let Some((x, y, w, h)) = lid_bounds(&clean) {
@@ -278,6 +280,39 @@ pub fn skew(img: &RgbImage) -> f32 {
     best((-15..=15).map(|i| coarse + i as f32 * 0.02).collect())
 }
 
+/// Map a rectangle back onto four clockwise corners, starting at the top left.
+fn perspective(img: &RgbImage, corners: [[f32; 2]; 4]) -> Result<RgbImage> {
+    anyhow::ensure!(corners.iter().flatten().all(|n| (0.0..=1.0).contains(n)), "Keep all corners on the page");
+    let pts = corners.map(|[x, y]| (x * (img.width() - 1) as f32, y * (img.height() - 1) as f32));
+    let diff = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0, a.1 - b.1);
+    let det = |a: (f32, f32), b: (f32, f32)| a.0 * b.1 - a.1 * b.0;
+    let edges: [_; 4] = std::array::from_fn(|i| diff(pts[(i + 1) % 4], pts[i]));
+    for i in 0..4 {
+        anyhow::ensure!(det(edges[i], edges[(i + 1) % 4]) > 16.0, "Keep the four corners in clockwise order");
+    }
+    let length = |i: usize| edges[i].0.hypot(edges[i].1);
+    let dimension = |i| ((length(i) + length(i + 2)) / 2.0).round() as u32 + 1;
+    let (w, h) = (dimension(0), dimension(1));
+    anyhow::ensure!(w >= 8 && h >= 8 && u64::from(w) * u64::from(h) <= 2 * u64::from(img.width()) * u64::from(img.height()), "Choose a larger or less distorted area");
+    let [a, b, c, d] = pts;
+    let (x, y) = (diff(b, c), diff(d, c));
+    let z = diff(diff(a, b), diff(d, c));
+    let (g, k) = (det(z, y) / det(x, y), det(x, z) / det(x, y));
+    let mut out = RgbImage::new(w, h);
+    out.par_chunks_mut(w as usize * 3).enumerate().for_each(|(row, pixels)| {
+        let v = row as f32 / (h - 1) as f32;
+        for (col, pixel) in pixels.chunks_exact_mut(3).enumerate() {
+            let u = col as f32 / (w - 1) as f32;
+            let project = |a, b, d| (a * (1.0 - u - v) + b * (1.0 + g) * u + d * (1.0 + k) * v) / (1.0 + g * u + k * v);
+            let sx: f32 = project(a.0, b.0, d.0);
+            let sy: f32 = project(a.1, b.1, d.1);
+            let sample = bilinear(img, sx.clamp(0.0, (img.width() - 1) as f32), sy.clamp(0.0, (img.height() - 1) as f32));
+            pixel.copy_from_slice(&sample.unwrap_or(Rgb([255; 3])).0);
+        }
+    });
+    Ok(out)
+}
+
 /// Rotate clockwise by `deg` about the centre, same size, corners painted `bg`.
 pub fn rotate(img: &RgbImage, deg: f32, bg: Rgb<u8>) -> RgbImage {
     let (w, h) = img.dimensions();
@@ -398,6 +433,21 @@ mod tests {
         let (out, _) = apply(img, Edit::Cleanup).unwrap();
         assert!(out.get_pixel(41, 55)[0] > 235);
         assert!(out.get_pixel(41, 99)[0] < 40);
+    }
+
+    #[test]
+    fn perspective_keeps_corners_and_rejects_crossed_edges() {
+        for (w, h) in [(121, 81), (81, 121)] {
+            let img = RgbImage::from_fn(w, h, |x, y| Rgb([x as u8, y as u8, 0]));
+            let mut corners = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+            assert_eq!(perspective(&img, corners).unwrap(), img);
+            corners[0] = [0.25, 0.25];
+            let out = perspective(&img, corners).unwrap();
+            assert_eq!(out.get_pixel(0, 0), img.get_pixel(w / 4, h / 4));
+            assert_eq!(out.get_pixel(out.width() - 1, out.height() - 1), img.get_pixel(w - 1, h - 1));
+            corners.swap(1, 2);
+            assert!(perspective(&img, corners).is_err());
+        }
     }
 
     #[test]
