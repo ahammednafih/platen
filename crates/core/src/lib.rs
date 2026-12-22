@@ -24,4 +24,5 @@ pub mod session;
 pub mod snmp;
 pub mod sheet;
 pub mod stitch;
+pub mod temporary;
 pub mod webui;

@@ -54,6 +54,7 @@ final class AppModel {
     var printFiles: [URL] = []
     /// A print is running, or waiting for its backs or to resume.
     var printLocked = false
+    var ending = false
     var shrinking: (file: URL, folder: String?)?
     var outcome = 0
     var renamingScan = false
@@ -287,15 +288,23 @@ final class AppModel {
         if !r.note.trimmingCharacters(in: .whitespaces).isEmpty { say(r.note) }
     }
 
-    func newScan(_ name: String? = nil) {
+    func newScan(_ name: String? = nil, temporary: Bool = false) {
         let platen = platen
         let name = name ?? dated("yyyy-MM-dd_HHmm")
-        work(nil, { try platen.openSession(name: name) }, done: show)
+        work(nil, { try platen.openSession(name: name, temporary: temporary) }, done: show)
     }
 
+    /// A temporary scan asks first, since closing it removes its pages.
     func closeScan() {
+        guard session?.temporary == true else { return endScan() }
+        guard readyToPrint() else { return }
+        ending = true
+    }
+
+    func endScan() {
         platen.closeSession()
         show(nil)
+        printFiles.removeAll { !FileManager.default.fileExists(atPath: $0.path) }
     }
 
     func deleteDrafts(_ names: [String]) {
@@ -347,14 +356,19 @@ final class AppModel {
 
     func importFiles(_ urls: [URL]) {
         let platen = platen
-        work("Adding pages", { try platen.importFiles(paths: urls.map { try Storage.incoming($0).path }, at: nil) }, done: placed)
+        work("Adding pages", {
+            let copies = try urls.map(Storage.incoming)
+            defer { Storage.discard(copies) }
+            return try platen.importFiles(paths: copies.map(\.path), at: nil)
+        }, done: placed)
     }
 
     func importPhotos(_ photos: [Data]) {
         let platen = platen
         work("Adding pages", {
-            let paths = try photos.enumerated().map { try Storage.incomingImage($1, name: "Photo \($0 + 1).jpg").path }
-            return try platen.importFiles(paths: paths, at: nil)
+            let copies = try photos.enumerated().map { try Storage.incomingImage($1, name: "Photo \($0 + 1).jpg") }
+            defer { Storage.discard(copies) }
+            return try platen.importFiles(paths: copies.map(\.path), at: nil)
         }, done: placed)
     }
 
@@ -441,7 +455,7 @@ final class AppModel {
             for f in out.files { try Storage.save(URL(fileURLWithPath: f), into: folder) }
             return out
         }) { out in
-            if out.closed { self.show(nil) }
+            if out.closed { self.endScan() }
             self.say("Saved \(plural(out.files.count, "file")) to \(Storage.label)")
             self.loadFiles()
         }

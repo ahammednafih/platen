@@ -72,7 +72,7 @@ class StoreListingTest {
 
     private fun scene(model: AppModel, pages: List<File>): AppState {
         app.platen.drafts().forEach { app.platen.deleteDraft(it.name) }
-        app.platen.openSession("Country loaf")
+        app.platen.openSession("Country loaf", false)
         val session = app.platen.importFiles(listOf(pages[0], pages[1], pages[0]).map { it.path }, null).session
         return model.state.value.copy(
             device = Device(name = "Office printer", host = "192.168.1.20"),

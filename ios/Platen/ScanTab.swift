@@ -19,7 +19,7 @@ struct ScanActions: ToolbarContent {
                     if !s.pages.isEmpty { Button("Review blanks and duplicates", systemImage: "doc.text.magnifyingglass") { model.reviewing = true } }
                     Button("ID card…", systemImage: "person.text.rectangle") { model.sheet = SheetRequest(format: .card) }.disabled(model.busy != nil)
                     Button("Rename", systemImage: "pencil") { model.renamingScan = true }
-                    Button("Close scan", systemImage: "xmark") { model.closeScan() }
+                    Button(s.temporary ? "End temporary scan" : "Close scan", systemImage: "xmark") { model.closeScan() }.disabled(s.temporary && model.busy != nil)
                 }
             }
         }
@@ -42,6 +42,7 @@ struct ScanTab: View {
 private struct StartPane: View {
     @Environment(AppModel.self) private var model
     @State private var name = ""
+    @State private var temporary = false
     @State private var query = ""
     @State private var picked: Set<String>?
     @State private var deleting: [String] = []
@@ -59,6 +60,12 @@ private struct StartPane: View {
                             .accessibilityLabel("Scan name, optional")
                             .submitLabel(.go)
                             .onSubmit(start)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Toggle("Temporary scan", isOn: $temporary)
+                            if temporary {
+                                Text("Closing this scan or the app removes its working files. Exports are kept.").font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
                         Button(action: start) {
                             Label("Start a scan", systemImage: "doc.viewfinder").font(.headline).frame(maxWidth: .infinity)
                         }
@@ -121,8 +128,9 @@ private struct StartPane: View {
 
     private func start() {
         let n = name.trimmingCharacters(in: .whitespaces)
-        model.newScan(n.isEmpty ? nil : n)
+        model.newScan(n.isEmpty ? nil : n, temporary: temporary)
         name = ""
+        temporary = false
     }
 }
 

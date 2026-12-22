@@ -188,6 +188,11 @@ enum Storage {
         return try normalised(out)
     }
 
+    /// Removes copies made by `incoming`, once the core has its own.
+    static func discard(_ copies: [URL]) {
+        for c in copies { try? FileManager.default.removeItem(at: c.deletingLastPathComponent()) }
+    }
+
     /// Writes picked photo data as JPEG, since the core prints JPEG and PNG only.
     static func incomingImage(_ data: Data, name: String) throws -> URL {
         let dir = cache.appendingPathComponent("incoming").appendingPathComponent(UUID().uuidString)
@@ -204,6 +209,7 @@ enum Storage {
         let ext = url.pathExtension.lowercased()
         if ["pdf", "jpg", "jpeg", "png"].contains(ext) { return url }
         guard let data = try? Data(contentsOf: url), UIImage(data: data) != nil else { return url }
+        defer { discard([url]) }
         return try incomingImage(data, name: url.deletingPathExtension().lastPathComponent + ".jpg")
     }
 

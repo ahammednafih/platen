@@ -145,6 +145,7 @@ fun AppRoot(model: AppModel, state: AppState, incoming: List<File>, onIncomingTa
         tab = Tab.Print
         onIncomingTaken()
     }
+    LaunchedEffect(state.session == null) { printFiles = printFiles.filter { it.exists() } }
     LaunchedEffect(state.message) {
         state.message?.let {
             snackbar.showSnackbar(it)

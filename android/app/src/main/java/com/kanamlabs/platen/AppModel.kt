@@ -80,7 +80,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("platen", Context.MODE_PRIVATE)
     private val _state = MutableStateFlow(
         AppState(
-            settings = platen.settings(), presets = platen.presets(), drafts = platen.drafts(), folder = saveFolder.label,
+            session = platen.session()?.takeIf { it.temporary }, settings = platen.settings(), presets = platen.presets(), drafts = platen.drafts(), folder = saveFolder.label,
             accent = prefs.getString("accent", null)?.let { a -> Accent.entries.firstOrNull { it.name == a } } ?: Accent.Ink,
             printers = loadPrinters(app.getSharedPreferences("platen", Context.MODE_PRIVATE)),
             current = app.getSharedPreferences("platen", Context.MODE_PRIVATE).getString("base", null),
@@ -289,7 +289,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         placed(r)
     }
 
-    fun newScan(name: String? = null) = work(null, { platen.openSession(name) }, ::show)
+    fun newScan(name: String? = null, temporary: Boolean = false) = work(null, { platen.openSession(name, temporary) }, ::show)
 
     fun closeScan() {
         platen.closeSession()
@@ -352,7 +352,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun setWorkflow(w: Workflow) = _state.update { it.copy(workflow = w) }
 
-    fun importFiles(uris: List<Uri>) = work("Adding pages", { platen.importFiles(uris.map { saveFolder.copyToCache(it).path }, null) }, ::placed)
+    fun importFiles(uris: List<Uri>) = work("Adding pages", {
+        val copies = uris.map { saveFolder.copyToCache(it) }
+        try {
+            platen.importFiles(copies.map { it.path }, null)
+        } finally {
+            copies.forEach { it.parentFile?.deleteRecursively() }
+        }
+    }, ::placed)
 
     fun scanTop() = work("Scanning the top half", { platen.scanTop() }) { t -> _state.update { it.copy(top = t) } }
 
@@ -403,7 +410,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
             out.files.forEach { saveFolder.save(File(it), folder) }
             out
         }) { out ->
-            if (out.closed) show(null)
+            if (out.closed) closeScan()
             say("Saved ${out.files.size} ${if (out.files.size == 1) "file" else "files"} to ${saveFolder.label}")
             loadFiles()
         }
