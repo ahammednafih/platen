@@ -28,10 +28,17 @@ pub fn serve_file<R: Runtime>(ctx: UriSchemeContext<'_, R>, req: Request<Vec<u8>
     let q = query(req.uri().query().unwrap_or(""));
     let path = q.iter().find(|(k, _)| k == "path").map(|(_, v)| PathBuf::from(v));
     let path = path.and_then(|p| allowed(&ctx.app_handle().state::<AppState>(), &p));
+    let scratch = ctx.app_handle().state::<AppState>().copy_dir.lock().unwrap().as_ref().and_then(|p| p.canonicalize().ok());
     let page: usize = q.iter().find(|(k, _)| k == "page").and_then(|(_, v)| v.parse().ok()).unwrap_or(0);
     let w = width(req.uri().query()).unwrap_or(1600);
     std::thread::spawn(move || {
         let res = path.and_then(|p| {
+            if scratch.as_ref().is_some_and(|d| p.starts_with(d)) {
+                return resized(&p, w).ok();
+            }
+            if p.parent().and_then(Path::file_name).is_some_and(|d| d == "pages") && p.extension().is_some_and(|e| e == "jpg") {
+                return thumbnail(&p, w).ok();
+            }
             let cache = cache_path(&p, page, w);
             if let Some(hit) = cache.as_ref().and_then(|c| std::fs::read(c).ok()) {
                 return Some(hit);

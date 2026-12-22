@@ -143,7 +143,7 @@
     {#if view === "library"}
       <Library onprint={(p) => { toPrint = [p]; view = "print"; }} />
     {:else if view === "copy"}
-      <CopyScreen bind:working {connected} />
+      <CopyScreen bind:working {connected} onprint={p => { actual = true; toPrint = [p]; view = "print"; }} />
     {:else if view === "scan"}
       <div class="with-pane">
         <div class="col">

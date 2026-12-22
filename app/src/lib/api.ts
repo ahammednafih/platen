@@ -31,6 +31,11 @@ export interface ExportOpts {
   max_mb: number | null; searchable: boolean;
 }
 export interface Rect { x: number; y: number; w: number; h: number }
+export interface SheetItem { path: string; crop: Rect; turns: number; angle: number }
+export interface Layout {
+  format: "Card" | "Photo" | "Pages"; items: SheetItem[]; columns: number; repeat: number;
+  gap: number; margin: number; center: boolean; marks: boolean; width: number; height: number;
+}
 export interface Flags { blank: number[]; duplicates: [number, number][] }
 export type PageAction = { Apply: Edit } | "Fill" | "Delete" | { Split: { vertical: boolean; at: number } } | { Extract: Rect[] };
 export type Edit = { Perspective: { corners: number[][] } } | "Cleanup" | { FineTune: { brightness: number; contrast: number; degrees: number } } | "RotateLeft" | "RotateRight" | "Rotate180" | "Straighten" | "Crop" | "Gray" | "BlackWhite" | "Colour"
@@ -118,8 +123,12 @@ export const api = {
   printPreview: async (job: PrintJob, slot: number, dpi?: number) =>
     URL.createObjectURL(new Blob([bytes(await invoke<ArrayBuffer | number[]>("print_preview", { job, slot, dpi }))], { type: "image/jpeg" })),
   print: (job: PrintJob, skip = 0) => invoke<number>("print", { job, skip }),
+  inspectCard: (path: string) => invoke<[number, number, number, Rect | null]>("inspect_card", { path }),
   detectItems: (path: string) => invoke<Rect[]>("detect_items", { path }),
   reviewPages: () => invoke<Flags>("review_pages"),
+  layoutPreview: async (layout: Layout) => URL.createObjectURL(new Blob([bytes(await invoke<ArrayBuffer | number[]>("layout_preview", { layout }))], { type: "image/jpeg" })),
+  addLayout: (layout: Layout, at?: number) => invoke<PageResult>("add_layout", { layout, at }),
+  layoutPdf: (layout: Layout, save: boolean) => invoke<string | null>("layout_pdf", { layout, save }),
   copyReset: () => invoke<void>("copy_reset"),
   copyScan: (area: Area, color: boolean) => invoke<string>("copy_scan", { area, color }),
   copyLongTop: (color: boolean) => invoke<TopHalf>("copy_long_top", { color }),
