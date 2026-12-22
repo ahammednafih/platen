@@ -23,6 +23,8 @@ it wouldn't.
 - Multi-page scans that save as you go: close the app and pick a draft back up later.
 - Every paper size that fits the glass, 100 to 1200 dpi, colour, gray or black and white.
 - Long pages: scan the top and bottom halves of a page taller than the glass and Platen joins them.
+- Passports: the front cover, photo page and address page on one A4 sheet at actual size, over two
+  sheets with the full spreads, or on one sheet shrunk to fit. Pick the layout when you start.
 - Page tools: rotate, straighten, crop, brightness and contrast, fill torn edges, reorder by dragging,
   retake, undo and redo.
 - Export to PDF (colour, share-size, print-ready) or JPEG/PNG, with a searchable text layer.
@@ -40,6 +42,20 @@ it wouldn't.
   them, odd or even pages, several pages per sheet, reverse order, two-sided printing by hand with a
   prompt to flip the stack.
 
+**Mac shortcuts**
+
+- In Scan, select two pages with ⌘-click or ⇧-click and choose ID card. The default A4 layout puts
+  the front and back side by side in 85.6 × 54 mm frames. Choose Stacked to put one above the other.
+  Crop, rotate or swap either side, then add the sheet to the draft, save a PDF or open Print at 100%.
+  Copy → ID card starts with two fresh scans.
+- Use ⌘A to edit, print or export a whole selection. More has photo sheets, multiple pages on A4,
+  perspective correction, markup, item extraction and a review for possible blanks and duplicates.
+  Redactions replace pixels in new exports. Drafts keep the originals for undo.
+- Choose a workflow in Scan settings and save it with the preset. Temporary scans keep working files
+  until you end the scan or quit. Explicit exports stay in Saved scans.
+- Print keeps your files across tabs and shows the physical sheet count. If a pass is interrupted,
+  check which sheets came out before choosing where to resume.
+
 **Device**
 
 - Ink levels and status at a glance.
@@ -48,8 +64,16 @@ it wouldn't.
 
 **On iPhone and Android**
 
-The phone apps share the same core, so scanning, page tools, long pages, export, shrink, copy, print
-and device details work the same way. They differ from the Mac in a few places:
+The phone apps share the same core, so scanning, page tools, long pages, passports, export, shrink,
+copy, print and device details work the same way. So do ID card and photo sheets, markup and
+redaction, workflows, temporary scans, and resuming a stopped print.
+
+- In a scan, select several pages to turn, clean up, split, print or export them together. The page
+  sheets and the review for blanks and duplicates are under More.
+- Search your drafts, delete several at once, or open saved files as a new scan to edit or merge them.
+- Platen remembers print options for each printer, and shows when a printer is offline.
+
+They differ from the Mac in a few places:
 
 - Not available: searchable PDFs and copying text out of a scan (no OCR on the phone), and the
   printer's Scan button.
