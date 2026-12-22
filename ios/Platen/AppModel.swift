@@ -272,6 +272,7 @@ final class AppModel {
 
     func newScan(_ name: String? = nil) {
         let platen = platen
+        let name = name ?? dated("yyyy-MM-dd_HHmm")
         work(nil, { try platen.openSession(name: name) }, done: show)
     }
 
@@ -457,6 +458,13 @@ final class AppModel {
             self.shrinking = (url, f.folder.isEmpty ? nil : f.folder)
         }
     }
+}
+
+func dated(_ format: String) -> String {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.dateFormat = format
+    return f.string(from: Date())
 }
 
 func off<T>(_ block: @escaping @Sendable () throws -> T) async throws -> T {

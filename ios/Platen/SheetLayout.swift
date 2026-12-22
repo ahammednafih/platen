@@ -17,10 +17,7 @@ struct SheetRequest: Identifiable {
     }
 
     var fileName: String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        return "\(format == .pages ? "Combined pages" : title) \(f.string(from: Date()))"
+        "\(format == .pages ? "Combined pages" : title) \(dated("yyyy-MM-dd HH.mm.ss"))"
     }
 }
 
