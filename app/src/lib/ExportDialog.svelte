@@ -4,7 +4,7 @@
   import { api, size, type Exported, type ExportOpts } from "./api";
   import Modal from "./Modal.svelte";
 
-  let { pages, initialRange = "", onclose, onended }: { pages: number; initialRange?: string; onclose: () => void; onended: () => void } = $props();
+  let { pages, compactPdf, initialRange = "", onclose, onended }: { pages: number; compactPdf: boolean; initialRange?: string; onclose: () => void; onended: () => void } = $props();
 
   let opts = $state<ExportOpts | null>(null);
   let busy = $state(false);
@@ -15,7 +15,8 @@
   const partial = $derived(ranges.trim() !== "");
 
   onMount(async () => {
-    opts = await api.getExportOpts();
+    const last = await api.getExportOpts();
+    opts = compactPdf ? { ...last, color: false, share: true, print: false, images: false, cleanup: false, max_mb: 0.5, searchable: false } : last;
     langs = await api.ocrLanguages().catch(() => []);
     if (!langs.length) opts.searchable = false;
   });
@@ -57,7 +58,7 @@
     busy = true;
     error = "";
     try {
-      done = await api.export({ ...$state.snapshot(opts!), cleanup: opts!.cleanup && !partial }, ranges);
+      done = await api.export({ ...$state.snapshot(opts!), cleanup: opts!.cleanup && !partial }, ranges, !compactPdf);
     } catch (e) {
       error = String(e);
     } finally {

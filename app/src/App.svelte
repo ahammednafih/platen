@@ -14,13 +14,15 @@
   import Start from "./lib/Start.svelte";
   import { Popover, PopoverContent, PopoverTrigger } from "@ui-sdk/svelte/popover";
   import { Radio, RadioGroup } from "@ui-sdk/svelte/radio";
-  import { api, covered, type SessionView } from "./lib/api";
+  import { api, covered, type SessionView, type Workflow } from "./lib/api";
 
   type View = "scan" | "copy" | "print" | "library";
 
   let connected = $state(false);
   let session = $state<SessionView | null>(null);
   let exporting = $state(false);
+  let workflow = $state<Workflow>({ clean: false, output: "Edit" });
+  let compactPdf = $state(false);
   let exportRange = $state("");
   let printLocked = $state(false);
   let working = $state(false);
@@ -148,13 +150,13 @@
       <div class="with-pane">
         <div class="col">
           {#if session}
-            <ScanScreen bind:working bind:session {connected} {press} onpressed={() => (press = null)} onprint={(p, size) => { actual = !!size; toPrint = [p]; view = "print"; }} onexport={range => { exportRange = range; exporting = true; }} onclose={close} />
+            <ScanScreen bind:working {workflow} bind:session {connected} {press} onpressed={() => (press = null)} onprint={(p, size) => { actual = !!size; toPrint = [p]; view = "print"; }} onexport={(range, compact) => { compactPdf = !!compact; exportRange = range; exporting = true; }} onclose={close} />
           {:else}
             <Start onopen={(s) => (session = s)} />
           {/if}
         </div>
         <aside class="pane scan-pane" inert={working}>
-          <ScanSettings {connected} />
+          <ScanSettings bind:workflow {connected} />
         </aside>
       </div>
     {/if}
@@ -167,7 +169,7 @@
 
 {#if exporting && session}
   <ExportDialog
-    pages={session.pages.length} initialRange={exportRange}
+    pages={session.pages.length} {compactPdf} initialRange={exportRange}
     onclose={() => (exporting = false)}
     onended={() => { exporting = false; session = null; }}
   />

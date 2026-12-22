@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
-  import { api, covered, dur, img, mm, type Edit, type Layout, type PageAction, type PageResult, type SessionView } from "./api";
+  import { api, covered, dur, img, mm, type Edit, type Layout, type PageAction, type PageResult, type SessionView, type Workflow } from "./api";
   import AdjustDialog from "./AdjustDialog.svelte";
   import CropDialog from "./CropDialog.svelte";
   import LongPageWizard from "./LongPageWizard.svelte";
@@ -14,9 +14,10 @@
   import Lightbox from "./Lightbox.svelte";
   import { Toolbar, ToolbarButton, ToolbarGroup } from "@ui-sdk/svelte/toolbar";
 
-  let { working = $bindable(false), session = $bindable(), connected, press = null, onpressed = () => {}, onprint = () => {}, onexport, onclose }: {
+  let { working = $bindable(false), workflow, session = $bindable(), connected, press = null, onpressed = () => {}, onprint = () => {}, onexport, onclose }: {
     session: SessionView;
     working?: boolean;
+    workflow: Workflow;
     connected: boolean;
     /// A press of the device's Scan button, cleared with `onpressed` once taken.
     press?: number | null;
@@ -36,6 +37,7 @@
   let tool = $state<"perspective" | "markup" | null>(null);
   let review = $state<"pages" | "items" | null>(null);
   let newCard = $state(false);
+  const scanLabel = $derived(workflow.output === "IdCard" ? "Scan ID card…" : workflow.output === "Receipt" ? "Scan receipt…" : "Scan page");
   let layout = $state<Layout["format"] | null>(null);
   const sources = $derived(chosen.map(i => ({ ...session.pages[i], file: session.dir + "/pages/" + session.pages[i].file })));
   let split = $state(false);
@@ -134,10 +136,30 @@
     log = { ok: true, text: `Page ${r.index + 1}: ${r.note}` };
   }
 
+  async function afterScan(r: PageResult) {
+    landed(r);
+    if (workflow.clean) {
+      const clean = await run("Cleaning up", () => api.editPage(r.index, "Cleanup"));
+      if (!clean) return;
+      landed(clean);
+    }
+    const page = String(r.index + 1);
+    if (workflow.output === "Print") await print(page);
+    if (workflow.output === "Pdf500") onexport(page, true);
+  }
+
   async function scanA4(replace?: number) {
+    if (replace === undefined && workflow.output === "IdCard") {
+      newCard = true;
+      layout = "Card";
+      return;
+    }
+    if (replace === undefined && workflow.output === "Receipt") { wizard = {}; return; }
     const r = await run(replace === undefined ? "Scanning page" : `Rescanning page ${replace + 1}`,
       () => api.scanA4({ replace, at: insertAt }));
-    if (r) landed(r);
+    if (!r) return;
+    if (replace === undefined) await afterScan(r);
+    else landed(r);
   }
 
   // A second press while scanning is dropped; the device gives up on it by itself.
@@ -384,7 +406,7 @@
         {/if}
       </MenuContent>
     </Menu>
-    <button class="primary" onclick={() => scanA4()} disabled={!connected || !!busy} title="Scan one page at the size set on the right">Scan page</button>
+    <button class="primary" onclick={() => scanA4()} disabled={!connected || !!busy} title="Use the selected workflow">{scanLabel}</button>
   </header>
   <div class="content">
 
@@ -473,7 +495,7 @@
     </ol>
   {:else}
     <div class="empty">
-      <p>Put a page face down on the glass and press <strong>Scan page</strong>.</p>
+      <p>Put a page face down on the glass and press <strong>{scanLabel}</strong>.</p>
       <p class="muted">Pick the original's size on the right. For pages taller than the glass, choose <strong>More → Long page</strong> to join the top and bottom halves.</p>
       <p class="muted">To add pages from a PDF or image, use <strong>Add files</strong> or drop them here.</p>
     </div>
@@ -486,7 +508,7 @@
     replace={wizard.replace}
     at={insertAt}
     oncancel={() => (wizard = null)}
-    ondone={(r) => { wizard = null; landed(r); }}
+    ondone={(r) => { const retake = wizard?.replace !== undefined; wizard = null; if (retake) landed(r); else afterScan(r); }}
   />
 {/if}
 
