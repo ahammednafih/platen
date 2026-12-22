@@ -121,6 +121,8 @@ fun openUri(context: Context, uri: Uri, mime: String) {
 
 fun size(bytes: Long): String = if (bytes >= 1_000_000) "%.1f MB".format(bytes / 1e6) else "${maxOf(1, Math.round(bytes / 1e3))} KB"
 
+fun dated(format: String): String = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern(format, java.util.Locale.ROOT))
+
 fun dur(secs: Float): String {
     val s = Math.round(secs)
     return when {

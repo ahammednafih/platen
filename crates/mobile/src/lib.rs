@@ -143,6 +143,18 @@ impl Platen {
         Ok(v)
     }
 
+    /// Open copies of saved files, in this order, as a new draft. The files themselves aren't changed.
+    pub fn edit_files(&self, paths: Vec<String>, name: String) -> Result<SessionView> {
+        session::check_name(&name)?;
+        let base = format!("{name}_{}", if paths.len() == 1 { "copy" } else { "merged" });
+        let files: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+        let s = capture::copy_to_draft(&device::default_root(), &base, &files)?;
+        self.history.lock().unwrap().clear();
+        let v = SessionView::of(&s, (false, false));
+        *self.session.lock().unwrap() = Some(s);
+        Ok(v)
+    }
+
     pub fn session(&self) -> Option<SessionView> {
         self.session.lock().unwrap().as_ref().map(|s| SessionView::of(s, self.history.lock().unwrap().can()))
     }

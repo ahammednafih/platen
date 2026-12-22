@@ -246,6 +246,7 @@ fun AppRoot(model: AppModel, state: AppState, incoming: List<File>, onIncomingTa
                         model, state, padding,
                         onPrint = { print(it) },
                         onShrink = { file, folder -> shrinkFile = file to folder },
+                        onEdited = { tab = Tab.Scan },
                     )
                 }
             }

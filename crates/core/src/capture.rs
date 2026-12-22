@@ -112,6 +112,30 @@ pub fn scan_bottom(scanner: &Scanner, s: Settings, dir: &Path, top: &TopHalf) ->
     Ok(Captured { page, note })
 }
 
+/// Open copies of `files` as a new draft under `root`, called `base` or the next free name after it.
+pub fn copy_to_draft(root: &Path, base: &str, files: &[PathBuf]) -> Result<Session> {
+    anyhow::ensure!(!files.is_empty(), "Select a document");
+    let mut dir = root.join(base);
+    for i in 2.. {
+        if !dir.exists() {
+            break;
+        }
+        dir = root.join(format!("{base}_{i}"));
+    }
+    std::fs::create_dir_all(root)?;
+    std::fs::create_dir(&dir)?;
+    let result = (|| {
+        let mut s = Session::open(dir.clone())?;
+        s.pages = import(&dir, files)?;
+        s.save()?;
+        Ok(s)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    result
+}
+
 /// Paint torn areas on an existing page into a new file; the caller swaps it in.
 /// Pages from picked PDFs and images, stored like scanned pages. PDF pages render at 300 dpi;
 /// images keep their pixels and get the dpi that makes them A4-sized.

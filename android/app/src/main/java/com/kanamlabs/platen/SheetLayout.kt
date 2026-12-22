@@ -64,8 +64,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 
 data class SheetRequest(val format: SheetFormat, val pages: List<Page> = emptyList(), val at: Int? = null, val color: Boolean = true, val canAdd: Boolean = true) {
     val title get() = when (format) {
@@ -73,7 +71,7 @@ data class SheetRequest(val format: SheetFormat, val pages: List<Page> = emptyLi
         SheetFormat.PHOTO -> "Photo sheet"
         SheetFormat.PAGES -> "Combine pages"
     }
-    val fileName get() = "${if (format == SheetFormat.PAGES) "Combined pages" else title} ${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss"))}"
+    val fileName get() = "${if (format == SheetFormat.PAGES) "Combined pages" else title} ${dated("yyyy-MM-dd HH.mm.ss")}"
 }
 
 private data class Source(val item: SheetItem, val w: UInt, val h: UInt, val hint: String? = null)

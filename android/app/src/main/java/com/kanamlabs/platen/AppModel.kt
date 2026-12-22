@@ -282,6 +282,19 @@ class AppModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteDrafts(names: List<String>) = work("Deleting", { names.forEach { platen.deleteDraft(it) } }) { _state.update { it.copy(drafts = platen.drafts()) } }
 
+    fun editFiles(files: List<SavedFile>, then: () -> Unit) = work("Opening a copy", {
+        val copies = files.map { saveFolder.copyToCache(it.uri, it.name) }
+        try {
+            platen.editFiles(copies.map { it.path }, dated("yyyy-MM-dd_HHmm"))
+        } finally {
+            copies.forEach { it.parentFile?.deleteRecursively() }
+        }
+    }) { v ->
+        select(null)
+        show(v)
+        then()
+    }
+
     fun rename(name: String) = work(null, { platen.renameSession(name) }, ::show)
 
     fun scan(replace: Int? = null) {

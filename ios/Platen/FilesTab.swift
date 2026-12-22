@@ -6,6 +6,8 @@ struct FilesTab: View {
     @Environment(AppModel.self) private var model
     @State private var previewing: URL?
     @State private var pickingPdf = false
+    /// Files picked for one draft, in the order they were tapped.
+    @State private var merging: [URL]?
 
     var body: some View {
         List {
@@ -17,6 +19,9 @@ struct FilesTab: View {
                 Button { pickingPdf = true } label: {
                     Label { Text("Shrink a PDF").fixedSize(horizontal: false, vertical: true) } icon: { Image(systemName: "arrow.down.right.and.arrow.up.left") }
                 }
+            }
+            if model.files.contains(where: \.printable), merging == nil {
+                Button("Merge files into a scan", systemImage: "square.stack.3d.up") { merging = [] }
             }
             if model.files.isEmpty {
                 Section {
@@ -31,13 +36,41 @@ struct FilesTab: View {
                 }
             }
             ForEach(model.files) { f in
-                Button { previewing = f.url } label: { FileRow(file: f) }
+                let place = merging?.firstIndex(of: f.url)
+                Button { tap(f) } label: {
+                    HStack(spacing: 12) {
+                        if merging != nil {
+                            Image(systemName: place.map { "\($0 + 1).circle.fill" } ?? "circle").font(.title2).foregroundStyle(place == nil ? Color.secondary : .accentColor)
+                        }
+                        FileRow(file: f)
+                    }
+                }
                     .buttonStyle(.plain)
+                    .disabled(merging != nil && !f.printable)
+                    .accessibilityAddTraits(place == nil ? [] : .isSelected)
                     .contextMenu { actions(f) }
                     .swipeActions(edge: .trailing) {
                         Button("Delete", systemImage: "trash", role: .destructive) { model.deleteFile(f) }
                         ShareLink(item: f.url) { Label("Share", systemImage: "square.and.arrow.up") }.tint(.blue)
                     }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let picked = merging {
+                HStack {
+                    Button("Cancel") { merging = nil }
+                    Spacer()
+                    Button(picked.count == 1 ? "Edit as copy" : "Merge \(picked.count) in order") {
+                        model.editFiles(picked)
+                        merging = nil
+                    }
+                    .prominent()
+                    .disabled(picked.isEmpty || model.busy != nil)
+                }
+                .padding(12)
+                .glassEffect(.regular, in: .rect(cornerRadius: 24))
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
             }
         }
         .refreshable { model.loadFiles() }
@@ -49,9 +82,16 @@ struct FilesTab: View {
         }
     }
 
+    private func tap(_ f: SavedFile) {
+        guard var picked = merging else { return previewing = f.url }
+        if let i = picked.firstIndex(of: f.url) { picked.remove(at: i) } else { picked.append(f.url) }
+        merging = picked
+    }
+
     @ViewBuilder
     private func actions(_ f: SavedFile) -> some View {
         ShareLink(item: f.url) { Label("Share", systemImage: "square.and.arrow.up") }
+        if f.printable { Button("Edit as copy", systemImage: "doc.on.doc") { model.editFiles([f.url]) } }
         if f.printable { Button("Print", systemImage: "printer") { model.print(f) } }
         if f.isPdf { Button("Shrink", systemImage: "arrow.down.right.and.arrow.up.left") { model.shrink(f) } }
         Button("Delete", systemImage: "trash", role: .destructive) { model.deleteFile(f) }

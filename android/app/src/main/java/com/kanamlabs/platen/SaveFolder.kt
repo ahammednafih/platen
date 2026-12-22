@@ -11,7 +11,9 @@ import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import java.io.File
 
-data class SavedFile(val name: String, val uri: Uri, val size: Long, val modified: Long, val mime: String, val folder: String)
+data class SavedFile(val name: String, val uri: Uri, val size: Long, val modified: Long, val mime: String, val folder: String) {
+    val printable get() = mime == "application/pdf" || mime == "image/jpeg" || mime == "image/png"
+}
 
 class SaveFolder(private val context: Context) {
     private val prefs = context.getSharedPreferences("platen", Context.MODE_PRIVATE)

@@ -293,23 +293,8 @@ pub async fn edit_files(st: State<'_, AppState>, paths: Vec<PathBuf>) -> Res<Ses
     let paths = paths.iter().map(|p| crate::thumbs::allowed(&st, p).ok_or_else(|| "That file is unavailable".to_string()))
         .collect::<Res<Vec<_>>>()?;
     let session = blocking(move || {
-        anyhow::ensure!(!paths.is_empty(), "Select a document");
-        let root = device::default_root();
         let base = format!("{}_{}", device::default_name(), if paths.len() == 1 { "copy" } else { "merged" });
-        let mut dir = root.join(&base);
-        for i in 2.. {
-            if !dir.exists() { break; }
-            dir = root.join(format!("{base}_{i}"));
-        }
-        std::fs::create_dir(&dir)?;
-        let result = (|| -> anyhow::Result<Session> {
-            let mut s = Session::open(dir.clone())?;
-            s.pages = capture::import(&dir, &paths)?;
-            s.save()?;
-            Ok(s)
-        })();
-        if result.is_err() { let _ = std::fs::remove_dir_all(dir); }
-        result
+        capture::copy_to_draft(&device::default_root(), &base, &paths)
     }).await?;
     let mut guard = st.session.lock().unwrap();
     st.history.lock().unwrap().clear();
