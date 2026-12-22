@@ -8,7 +8,7 @@ use platen_core::history::History;
 use platen_core::ipp::Printer;
 use platen_core::session::{self, Session};
 use platen_core::temporary::Temporary;
-use platen_core::{adjust, copy, detect, device, layout, maintenance, pages, pdf, pdfedit, presets, printjob, render, sheet, temporary, webui};
+use platen_core::{adjust, copy, detect, device, layout, maintenance, pages, passport, pdf, pdfedit, presets, printjob, render, sheet, temporary, webui};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -220,6 +220,31 @@ impl Platen {
         let (sc, set, dir) = (self.scanner()?, *self.settings.lock().unwrap(), self.session_dir()?);
         let c = capture::scan_bottom(&sc, set, &dir, &top.into())?;
         self.place(c, replace, at)
+    }
+
+    pub fn passport_layout(&self) -> PassportLayout {
+        passport::last_layout().into()
+    }
+
+    pub fn passport_scan(&self, layout: PassportLayout, part: PassportPart) -> Result<String> {
+        let (sc, set, dir) = (self.scanner()?, *self.settings.lock().unwrap(), self.session_dir()?);
+        Ok(passport::scan(&sc, set, layout.into(), part.into(), &dir)?.to_string_lossy().into_owned())
+    }
+
+    /// Lay out the cover, photo and address scans and add the sheets at `at` (else at the end), as one undo step.
+    pub fn passport_finish(&self, layout: PassportLayout, parts: Vec<String>, at: Option<u32>) -> Result<PageResult> {
+        let parts: [PathBuf; 3] = parts.into_iter().map(PathBuf::from).collect::<Vec<_>>().try_into().map_err(|_| fail("Scan all three parts first"))?;
+        let set = *self.settings.lock().unwrap();
+        let sheets = passport::finish(set, layout.into(), &parts, &self.session_dir()?)?;
+        passport::remember_layout(layout.into());
+        let note = if sheets.len() == 1 { "Passport page added".into() } else { format!("{} passport pages added", sheets.len()) };
+        let mut index = 0;
+        let session = self.edit(|pages| {
+            index = at.map_or(pages.len(), |a| a as usize).min(pages.len());
+            pages.splice(index..index, sheets.into_iter().map(|c| c.page));
+            Ok(())
+        })?;
+        Ok(PageResult { session, index: index as u32, note })
     }
 
     /// Add every page of the picked PDFs and images at `at` (else at the end), as one undo step.

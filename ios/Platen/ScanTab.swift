@@ -285,7 +285,7 @@ private struct Controls: View {
     var body: some View {
         let session = model.session
         let slide: AnyTransition = reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity)
-        let idle = model.busy == nil && model.top == nil
+        let idle = model.busy == nil && model.top == nil && model.passport == nil
         let hasPages = !(session?.pages.isEmpty ?? true)
         VStack(spacing: 12) {
             if let busy = model.busy {
@@ -311,10 +311,18 @@ private struct Controls: View {
                 .transition(slide)
                 .onAppear { announce("Top half done. Turn the page around and scan the bottom half.") }
             }
+            if let passport = model.passport, model.busy == nil {
+                PassportCard(passport: passport, model: model)
+                    .padding(16)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 24))
+                    .padding(.horizontal, 16)
+                    .transition(slide)
+            }
             GlassEffectContainer {
                 HStack(spacing: 4) {
                     tool("Scan settings", "slider.horizontal.3") { showSettings = true }
                     tool("Scan a long page", "arrow.up.and.down.text.horizontal", enabled: idle && model.device != nil) { model.scanTop() }
+                    tool("Scan a passport", "person.text.rectangle", enabled: idle && model.device != nil) { model.startPassport() }
                     Menu {
                         Button("Files", systemImage: "folder") { picking = true }
                         Button("Photos", systemImage: "photo.on.rectangle") { pickingPhotos = true }
@@ -634,6 +642,41 @@ private struct ExportSheet: View {
                 Text(title)
                 Text(detail).font(.caption).foregroundStyle(.secondary)
                 if bytes > 0 { Text("About \(size(Int64(bytes)))\(over ? " before shrinking" : "")").font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+    }
+}
+
+private struct PassportCard: View {
+    let passport: Passport
+    let model: AppModel
+
+    var body: some View {
+        let part = PassportPart.all[min(passport.scans.count, 2)]
+        let name = part.name.lowercased()
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Passport · \(min(passport.scans.count + 1, 3)) of 3").font(.headline)
+            Picker("Layout", selection: Binding(get: { passport.layout }, set: { l in if passport.scans.isEmpty { model.passport?.layout = l } })) {
+                Text("One page").tag(PassportLayout.onePage)
+                Text("Two pages").tag(PassportLayout.twoPages)
+                Text("Smaller").tag(PassportLayout.shrunk)
+            }
+            .pickerStyle(.segmented)
+            .disabled(!passport.scans.isEmpty)
+            Group {
+                if part == .cover {
+                    Text("Close the passport and put the front cover face down in the corner of the glass marked with the arrow.")
+                } else if passport.layout == .onePage {
+                    Text("Open the passport at the \(name) and put that page face down in the corner of the glass. The facing page can lie past it.")
+                } else {
+                    Text("Open the passport at the \(name) and put it face down in the corner of the glass, both pages flat.")
+                }
+            }
+            .font(.subheadline)
+            HStack {
+                Button("Scan \(name)") { model.passportScan() }.prominent().frame(maxWidth: .infinity)
+                if !passport.scans.isEmpty { Button("Rescan") { model.passportScan(redo: true) } }
+                Button("Cancel") { model.cancelPassport() }
             }
         }
     }

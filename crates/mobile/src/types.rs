@@ -1,5 +1,5 @@
 //! Records and enums the phone apps see, converted from the core's types.
-use platen_core::{adjust, capture, copy, device, escl, fill, ipp, layout, maintenance, pages, printjob, session, sheet, temporary, webui};
+use platen_core::{adjust, capture, copy, device, escl, fill, ipp, layout, maintenance, pages, passport, printjob, session, sheet, temporary, webui};
 use std::path::PathBuf;
 
 macro_rules! mirror_enum {
@@ -26,6 +26,8 @@ macro_rules! mirror_enum {
 mirror_enum!(ColorMode, escl::ColorMode, [Color, Gray, BlackWhite]);
 mirror_enum!(Fill, fill::Fill, [Off, White, Paper]);
 mirror_enum!(Kind, session::Kind, [A4, Long]);
+mirror_enum!(PassportLayout, passport::Layout, [OnePage, TwoPages, Shrunk]);
+mirror_enum!(PassportPart, passport::Part, [Cover, Photo, Address]);
 mirror_enum!(Quality, ipp::Quality, [Draft, Normal, High]);
 mirror_enum!(Subset, sheet::Subset, [All, Odd, Even]);
 mirror_enum!(Inks, maintenance::Inks, [Black, Colour, All]);
